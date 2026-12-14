@@ -1,8 +1,8 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects (1) ──────────┐┏ ▶ Activities (2) ━━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
-│   Billing            2 │┃   ● triage flaky test            ┃│⧉ live in demo-a · read-only here, Enter/i asks to type │
-│                        │┃   ● post release notes       ▶ ⧉ ┃│ agent  + shell (Ctrl+g s)                              │
+│   Billing            2 │┃   ✳  triage flaky test           ┃│⧉ live in demo-a · read-only here, Enter/i asks to type │
+│                        │┃   ✳  post release notes      ▶ ⧉ ┃│ agent  + shell (Ctrl+g s)                              │
 │                        │┃                                  ┃│Enter or a click types into the terminal · wheel: histo…│
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │
@@ -42,7 +42,7 @@
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh.gghh.............................hgmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmg
+g........................gh.gghhh............................hgmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmg
 g........................gh..................................hghhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh..................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh..................................hg........................................................g

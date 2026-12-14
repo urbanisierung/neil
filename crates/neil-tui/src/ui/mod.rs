@@ -18,6 +18,7 @@ pub use cascivo_tui::widgets::{
 
 pub mod chart;
 pub mod form;
+pub mod icons;
 pub mod palette;
 pub mod popup;
 pub mod scroll;

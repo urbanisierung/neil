@@ -364,7 +364,7 @@ fn an_opencode_row_differs_from_a_claude_row() {
             .to_string()
     };
     assert!(line("Opencode one").contains('◇'), "{r}");
-    assert!(line("Claude one").contains('●'), "{r}");
+    assert!(line("Claude one").contains('✳'), "{r}");
     // Details name the agent and the limits in words.
     let r = t.render();
     assert!(r.contains("Agent      opencode"), "{r}");
@@ -513,7 +513,7 @@ fn a_codex_row_has_its_mark_and_no_usage() {
             .to_string()
     };
     assert!(line("Other one").contains('⬢'), "{r}");
-    assert!(line("Claude one").contains('●'), "{r}");
+    assert!(line("Claude one").contains('✳'), "{r}");
     let mut hit = false;
     for _ in 0..2 {
         let r = t.render();

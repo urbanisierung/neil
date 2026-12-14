@@ -1,8 +1,8 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●3 (3) ───────┐┏ ▶ Find (4) ━━━━━━━━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
-│ ▾ Widgets         ●2 4 │┃ ◎ Fix the cache · Widge…  !○✗··  ┃│Fix the cache                                           │
-│    Docs           ●1 2 │┃ ● Fix the widget layout · Widg…  ┃│watched PR                                              │
+│ ▾ Widgets         ●2 4 │┃ 👀 Fix the cache · Widg…  !○✗··  ┃│Fix the cache                                           │
+│    Docs           ●1 2 │┃ ✳  Fix the widget layout · Wid…  ┃│watched PR                                              │
 │   Billing         ●1 2 │┃ ⎇ fix/layout · Fix the widget …  ┃│                                                        │
 │                        │┃ # #38 Layout grid · Fix the wi…  ┃│Blocked by: CI failing                                  │
 │                        │┃                                  ┃│!○✗··                                                   │
@@ -43,7 +43,7 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh..................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g..gg...............lllg.gh.hh...............................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g..gg...............lllg.gh.hhh..............................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.gg................lllg.gh.gg...............................hg........................................................g
 g........................gh.gg...............................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g........................gh..................................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
@@ -83,7 +83,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
-.oooooooooooooooooooooooo..oooooooooooooooooooooooooooooooooo...........................................................
+.oooooooooooooooooooooooo..oo.ooooooooooooooooooooooooooooooo...........................................................
 ........................................................................................................................
 ........................................................................................................................
 ........................................................................................................................

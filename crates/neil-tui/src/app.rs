@@ -936,6 +936,7 @@ pub fn launch(
     let run = || -> std::io::Result<crate::rt::Stats> {
         let _reader = wake::spawn_reader(waker.clone(), gate.clone())?;
         started(waker.clone());
+        crate::ui::icons::init_from_env();
         let theme = crate::ui::theme::from_env();
         let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
         app.home.store = store;

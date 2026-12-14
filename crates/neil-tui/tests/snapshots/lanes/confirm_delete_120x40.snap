@@ -1,10 +1,10 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┏ ▶ Projects (4) ━━━━━━━━┓┌ Activities (2) ──────────────────┐┌ Details ───────────────────────────────────────────────┐
-┃Delete project Billing  ┃│ ▾ ● Move invoices to the ledger  ││Move invoices to the ledger                             │
-┃and 2 sub-projects? y   ┃│    $ terminal 1                  ││local session                                           │
+┃Delete project Billing  ┃│ ▾ ✳  Move invoices to the ledg…  ││Move invoices to the ledger                             │
+┃and 2 sub-projects? y   ┃│    💻 terminal 1                 ││local session                                           │
 ┃deletes, any other key  ┃│ ▾ API                          1 ││                                                        │
-┃cancels                 ┃│    ◆ Replay webhook failures     ││Repository acme/billing                                 │
+┃cancels                 ┃│    🌐 Replay webhook failures    ││Repository acme/billing                                 │
 ┃Its activities stay,    ┃│    Auth                        0 ││Account    default                                      │
 ┃unassigned.             ┃│                                  ││Id         l1                                           │
 ┃                        ┃│                                  ││Agent      Claude Code                                  │
@@ -43,9 +43,9 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 hhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 hkkkkkkkkkkkkkkkkkkkkkkkkhg..................................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-hkkkkkkkkkkkkkkkkkkkkkkkkhg..gggg............................ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+hkkkkkkkkkkkkkkkkkkkkkkkkhg..ggg.g...........................ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 hkkkkkkkkkkkkkkkkkkkkkkkkhg.gg.............................g.gg........................................................g
-hkkkkkkkkkkkkkkkkkkkkkkkkhg..ggmm............................gg........................................................g
+hkkkkkkkkkkkkkkkkkkkkkkkkhg..ggm.m...........................gg........................................................g
 hgggggggggggggggggggggggghg..gg............................g.gg........................................................g
 hgggggggggggggggggggggggghg..................................gg........................................................g
 h........................hg..................................gg........................................................g

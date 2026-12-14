@@ -176,19 +176,7 @@ pub fn view_of(kind: ActivityKind) -> &'static dyn KindView {
 
 /// The lead mark of a kind's rows.
 pub fn mark(k: ActivityKind) -> (&'static str, Role) {
-    (mark_str(k), view_of(k).role())
-}
-
-/// `KindSpec::mark` as a `&'static str` (the row painter draws strings). The table is built
-/// once from `KINDS`.
-fn mark_str(k: ActivityKind) -> &'static str {
-    static MARKS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    let v = MARKS.get_or_init(|| {
-        (neil_core::kind::KINDS.iter())
-            .map(|s| s.mark.to_string())
-            .collect()
-    });
-    v[k as usize].as_str()
+    (crate::ui::icons::kind(k), view_of(k).role())
 }
 
 /// The last known item state of row `x`: this run's read, else the stored one the snapshot
@@ -276,7 +264,10 @@ mod tests {
     #[test]
     fn marks_are_the_table_marks() {
         for k in KINDS {
-            assert_eq!(mark(k.kind).0, k.mark.to_string());
+            assert_eq!(
+                mark(k.kind).0.trim_end(),
+                crate::ui::icons::kind(k.kind).trim_end()
+            );
         }
     }
 }

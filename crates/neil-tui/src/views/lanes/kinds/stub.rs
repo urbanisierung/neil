@@ -16,6 +16,7 @@ pub const SPEC: KindSpec = KindSpec {
     stored: "stub",
     label: "stub item",
     mark: '⊡',
+    icon: "🧪",
     add: Some('x'),
     origin: Origin::Direct,
     polled: true,

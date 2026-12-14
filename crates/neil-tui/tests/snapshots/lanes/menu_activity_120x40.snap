@@ -1,7 +1,7 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects (4) ──────────┐┌ ▶ Activities (2) ────────────────┐┌ Details ───────────────────────────────────────────────┐
-│ ▾ Billing            2 ││ ▾ ● Move invoices to the ledger  ││Move invoices to the ledger                             │
+│ ▾ Billing            2 ││ ▾ ✳  Move invoices to the ledg…  ││Move invoices to the ledger                             │
 │  ▾ API               1 ││  ┏ Move invoices to the ledger ━━┓│local session                                           │
 │     Auth             0 ││ ▾┃▸ Show details           Enter ┃│                                                        │
 │   Docs               0 ││  ┃  Open terminal          o     ┃│Repository acme/billing                                 │

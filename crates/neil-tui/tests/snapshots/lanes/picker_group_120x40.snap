@@ -10,8 +10,8 @@
 │                        ││                                  ││                                                        │
 │                        │┏ Add to Billing › Discovered local sessions ━━━━━━━━━━━━━━━━━━━━━━┓                         │
 │                        │┃ Discovered local sessions · type to filter                       ┃                         │
-│                        │┃ ● Tidy the docs index                    local session acme/docs ┃                         │
-│                        │┃ ● Move invoices to the ledger         local session acme/billing ┃                         │
+│                        │┃ ✳  Tidy the docs index                   local session acme/docs ┃                         │
+│                        │┃ ✳  Move invoices to the ledger        local session acme/billing ┃                         │
 │                        │┃                                                                  ┃                         │
 │                        │┃                                                                  ┃                         │
 │                        │┃                                                                  ┃                         │
@@ -52,7 +52,7 @@ g........................gg..................................gg.................
 g........................ghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.........................g
 g........................gh.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.h.........................g
 g........................gh..................................................................h.........................g
-g........................gh.h.....................................gggggggggggggggggggggggggg.h.........................g
+g........................gh.hh....................................gggggggggggggggggggggggggg.h.........................g
 g........................gh..................................................................h.........................g
 g........................gh..................................................................h.........................g
 g........................gh..................................................................h.........................g

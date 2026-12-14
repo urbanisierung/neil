@@ -1,12 +1,12 @@
 # 200x60
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●3 (1) ─────────────────┐┏ ▶ Activities (6) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ Details ─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│   Widgets                   ●3 6 │┃   ⟳ build green                                   !✗ ┃│$ build green                                                                                             │
-│                                  │┃   ◎ Fix the cache                             !○✗↺≠  ┃│!✗                                                                                                        │
-│                                  │┃   ◎ Add retries                               !○✓✔=  ┃│State      last run failed (exit 2)                                                                       │
-│                                  │┃   ⟳ lint clean                                     ✓ ┃│Last run   2 min ago                                                                                      │
-│                                  │┃   ◎ Not read yet                               …···  ┃│Needs you  yes: it failed                                                                                 │
-│                                  │┃   ◎ Merged cleanup                             ●···  ┃│                                                                                                          │
+│   Widgets                   ●3 6 │┃   🔁 build green                                  !✗ ┃│$ build green                                                                                             │
+│                                  │┃   👀 Fix the cache                            !○✗↺≠  ┃│!✗                                                                                                        │
+│                                  │┃   👀 Add retries                              !○✓✔=  ┃│State      last run failed (exit 2)                                                                       │
+│                                  │┃   🔁 lint clean                                    ✓ ┃│Last run   2 min ago                                                                                      │
+│                                  │┃   👀 Not read yet                              …···  ┃│Needs you  yes: it failed                                                                                 │
+│                                  │┃   👀 Merged cleanup                            ●···  ┃│                                                                                                          │
 │                                  │┃                                                      ┃│last run: exit 2 · 2 min ago                                                                              │
 │                                  │┃                                                      ┃│j/k PgUp/PgDn scroll · End follows                                                                        │
 │                                  │┃                                                      ┃│── run at 14:37:55 UTC ──                                                                                 │
@@ -63,11 +63,11 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 gggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g..................................gh......................................................hg..........................................................................................................g
-g..................................gh.ggkkkkkkkkkkkkkkk.............................kjlllg.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
-g..................................gh.ggkkkkkkkkkkkkk...............................kjjjjg.hg..........................................................................................................g
-g..................................gh.ggkk..............................................gj.hg..........................................................................................................g
-g..................................gh.ggkk..........................................gggggg.hg..........................................................................................................g
-g..................................gh.ggkk..........................................g?gggg.hg..........................................................................................................g
+g..................................gh.ggk.kkkkkkkkkkkkkk............................kjlllg.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
+g..................................gh.ggk.kkkkkkkkkkkk..............................kjjjjg.hg..........................................................................................................g
+g..................................gh.ggk.k.............................................gj.hg..........................................................................................................g
+g..................................gh.ggk.k.........................................gggggg.hg..........................................................................................................g
+g..................................gh.ggk.k.........................................g?gggg.hg..........................................................................................................g
 g..................................gh......................................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g..................................gh......................................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g..................................gh......................................................hg..........................................................................................................g
@@ -123,7 +123,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................
-.oooooooooooooooooooooooooooooooooo..oooooooooooooooooooooooooooooooooooooooooooooooooooooo.............................................................................................................
+.oooooooooooooooooooooooooooooooooo..oooo.ooooooooooooooooooooooooooooooooooooooooooooooooo.............................................................................................................
 ........................................................................................................................................................................................................
 ........................................................................................................................................................................................................
 ........................................................................................................................................................................................................

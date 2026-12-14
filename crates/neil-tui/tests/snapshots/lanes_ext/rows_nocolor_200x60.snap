@@ -1,10 +1,10 @@
 # 200x60
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●1 (1) ─────────────────┐┏ ▶ Activities (4) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ Details ─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│   Widgets                   ●1 4 │┃   ⊞ Docs for v2                                   !? ┃│Docs for v2                                                                                               │
-│                                  │┃   ⊞ Not reported yet                               … ┃│external item                                                                                             │
-│                                  │┃   ⊞ Dark theme                                     ● ┃│                                                                                                          │
-│                                  │┃   ⊞ Flaky export test                              ○ ┃│!?                                                                                                        │
+│   Widgets                   ●1 4 │┃   🧩 Docs for v2                                  !? ┃│Docs for v2                                                                                               │
+│                                  │┃   🧩 Not reported yet                              … ┃│external item                                                                                             │
+│                                  │┃   🧩 Dark theme                                    ● ┃│                                                                                                          │
+│                                  │┃   🧩 Flaky export test                             ○ ┃│!?                                                                                                        │
 │                                  │┃                                                      ┃│State      waiting · waiting for your answer                                                              │
 │                                  │┃                                                      ┃│                                                                                                          │
 │                                  │┃                                                      ┃│Repository —                                                                                              │

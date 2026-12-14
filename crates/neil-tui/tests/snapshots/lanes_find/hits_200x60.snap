@@ -1,8 +1,8 @@
 # 200x60
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●3 (3) ─────────────────┐┏ ▶ Find (4) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ Details ─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ▾ Widgets                   ●2 4 │┃ ◎ Widgets › Fix the cache                     !○✗··  ┃│Fix the cache                                                                                             │
-│    Docs                     ●1 2 │┃ ● Widgets › Fix the widget layout                    ┃│watched PR                                                                                                │
+│ ▾ Widgets                   ●2 4 │┃ 👀 Widgets › Fix the cache                    !○✗··  ┃│Fix the cache                                                                                             │
+│    Docs                     ●1 2 │┃ ✳  Widgets › Fix the widget layout                   ┃│watched PR                                                                                                │
 │   Billing                   ●1 2 │┃ ⎇ Widgets › Fix the widget layout › fix/layout       ┃│                                                                                                          │
 │                                  │┃ # Widgets › Fix the widget layout › #38 Layout grid  ┃│Blocked by: CI failing                                                                                    │
 │                                  │┃                                                      ┃│!○✗··                                                                                                     │
@@ -63,7 +63,7 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 gggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g..................................gh......................................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g..gg.........................lllg.gh.hh...................................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g..gg.........................lllg.gh.hhh..................................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.gg..........................lllg.gh.gg...................................................hg..........................................................................................................g
 g..................................gh.gg...................................................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g..................................gh......................................................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
@@ -123,7 +123,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................
-.oooooooooooooooooooooooooooooooooo..oooooooooooooooooooooooooooooooooooooooooooooooooooooo.............................................................................................................
+.oooooooooooooooooooooooooooooooooo..oo.ooooooooooooooooooooooooooooooooooooooooooooooooooo.............................................................................................................
 ........................................................................................................................................................................................................
 ........................................................................................................................................................................................................
 ........................................................................................................................................................................................................

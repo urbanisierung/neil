@@ -1,9 +1,9 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●1 (1) ───────┐┏ ▶ Activities (3) ━━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
-│   Widgets         ●1 3 │┃   @ Review of acme/widgets#…  !? ┃│Review of acme/widgets#42                               │
-│                        │┃   @ Release notes              ● ┃│Slack thread                                            │
-│                        │┃   @ unverified · Login time…   ? ┃│                                                        │
+│   Widgets         ●1 3 │┃   💬 Review of acme/widgets…  !? ┃│Review of acme/widgets#42                               │
+│                        │┃   💬 Release notes             ● ┃│Slack thread                                            │
+│                        │┃   💬 unverified · Login tim…   ? ┃│                                                        │
 │                        │┃                                  ┃│!?                                                      │
 │                        │┃                                  ┃│State      new                                          │
 │                        │┃                                  ┃│Needs you  yes: you were mentioned                      │
@@ -43,8 +43,8 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh..................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g........................gh.ggmm..........................gj.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh.ggmm..........................gk.hg........................................................g
+g........................gh.ggm.m.........................gj.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g........................gh.ggm.m.........................gk.hg........................................................g
 g........................gh..................................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
@@ -83,7 +83,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
-.oooooooooooooooooooooooo..oooooooooooooooooooooooooooooooooo...........................................................
+.oooooooooooooooooooooooo..oooo.ooooooooooooooooooooooooooooo...........................................................
 ........................................................................................................................
 ........................................................................................................................
 ........................................................................................................................

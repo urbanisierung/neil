@@ -1,9 +1,9 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects (1) ──────────┐┌ Activities (3) ──────────────────┐┏ ▶ Details ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-│   Widgets            3 ││   ≫ nightly · main             ✗ │┃nightly · main                                          ┃
-│                        ││   ≫ deploy · main              ◔ │┃Failed log of run 9010 · test · cargo test              ┃
-│                        ││   ≫ CI · main                  ✓ │┃j/k PgUp/PgDn scroll · Enter reloads · b back to the    ┃
+│   Widgets            3 ││   🚦 nightly · main            ✗ │┃nightly · main                                          ┃
+│                        ││   🚦 deploy · main             ◔ │┃Failed log of run 9010 · test · cargo test              ┃
+│                        ││   🚦 CI · main                 ✓ │┃j/k PgUp/PgDn scroll · Enter reloads · b back to the    ┃
 │                        ││                                  │┃runs                                                    ┃
 │                        ││                                  │┃test · cargo test │ error: boom                         ┃
 │                        ││                                  │┃more                                                    ┃
@@ -43,8 +43,8 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 g........................gg..................................ghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
-g........................gg.ggmm..........................gk.gh........................................................h
-g........................gg.ggmm..........................gj.ghggggggggggggggggggggggggggggggggggggggggggggggggggggggggh
+g........................gg.ggm.m.........................gk.gh........................................................h
+g........................gg.ggm.m.........................gj.ghggggggggggggggggggggggggggggggggggggggggggggggggggggggggh
 g........................gg..................................ghggggggggggggggggggggggggggggggggggggggggggggggggggggggggh
 g........................gg..................................gh........................................................h
 g........................gg..................................gh........................................................h
@@ -83,7 +83,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
-.oooooooooooooooooooooooo..oooooooooooooooooooooooooooooooooo...........................................................
+.oooooooooooooooooooooooo..oooo.ooooooooooooooooooooooooooooo...........................................................
 ........................................................................................................................
 ........................................................................................................................
 ........................................................................................................................

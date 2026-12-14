@@ -1,8 +1,8 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Projects ●3 (… ┐┏ ▶ Find (4) ━━━━━━━━━━┓┌ Details ───────────────────────────┐
-│ ▾ Widgets ●2 4 │┃ ◎ Fix the ca…  !○✗·· ┃│Fix the cache                       │
-│    Docs   ●1 2 │┃ ● Fix the widget l…  ┃│watched PR                          │
+│ ▾ Widgets ●2 4 │┃ 👀 Fix the ca…  !○✗· ┃│Fix the cache                       │
+│    Docs   ●1 2 │┃ ✳  Fix the widget …  ┃│watched PR                          │
 │   Billing ●1 2 │┃ ⎇ fix/layout · Fix…  ┃│                                    │
 │                │┃ # #38 Layout grid …  ┃│Blocked by: CI failing              │
 │                │┃                      ┃│!○✗··                               │
@@ -27,7 +27,7 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggg
 g................gh......................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g..gg.......lllg.gh.hh...................hgggggggggggggggggggggggggggggggggggggg
+g..gg.......lllg.gh.hhh..................hgggggggggggggggggggggggggggggggggggggg
 g.gg........lllg.gh.gg...................hg....................................g
 g................gh.gg...................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g................gh......................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
@@ -51,7 +51,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................
-.oooooooooooooooo..oooooooooooooooooooooo.......................................
+.oooooooooooooooo..oo.ooooooooooooooooooo.......................................
 ................................................................................
 ................................................................................
 ................................................................................

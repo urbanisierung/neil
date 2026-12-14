@@ -1,10 +1,10 @@
 # 200x60
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects (4) ────────────────────┐┏ ▶ Activities (2) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ Details ─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ▾ Billing                      2 │┃ ▾ ● Move invoices to the ledger                      ┃│Move invoices to the ledger                                                                               │
-│  ▾ API                         1 │┃    $ terminal 1                                      ┃│local session                                                                                             │
+│ ▾ Billing                      2 │┃ ▾ ✳  Move invoices to the ledger                     ┃│Move invoices to the ledger                                                                               │
+│  ▾ API                         1 │┃    💻 terminal 1                                     ┃│local session                                                                                             │
 │     Auth                       0 │┃ ▾ API                                              1 ┃│                                                                                                          │
-│   Docs                         0 │┃    ◆ Replay webhook failures                         ┃│Repository acme/billing                                                                                   │
+│   Docs                         0 │┃    🌐 Replay webhook failures                        ┃│Repository acme/billing                                                                                   │
 │                                  │┃    Auth                                            0 ┃│Account    default                                                                                        │
 │                                  │┃                                                      ┃│Id         l1                                                                                             │
 │                                  │┃                                                      ┃│Agent      Claude Code                                                                                    │
@@ -63,9 +63,9 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 gggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g..................................gh......................................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g..gg............................g.gh..gggg................................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g..gg............................g.gh..ggg.g...............................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g...gg...........................g.gh.gg.................................................g.hg..........................................................................................................g
-g.gg.............................g.gh..ggmm................................................hg..........................................................................................................g
+g.gg.............................g.gh..ggm.m...............................................hg..........................................................................................................g
 g..................................gh..gg................................................g.hg..........................................................................................................g
 g..................................gh......................................................hg..........................................................................................................g
 g..................................gh......................................................hg..........................................................................................................g

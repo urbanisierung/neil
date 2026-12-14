@@ -510,7 +510,7 @@ pub fn mark_of(snap: &Snapshot, a: &neil_storage::ActivityRow) -> (&'static str,
         let ag = snap.agent_of(a.id);
         if ag != neil_core::Agent::Claude {
             let m = neil_core::agents::builtin(ag).map_or("◇", |s| s.mark);
-            return (m, Role::Accent);
+            return (crate::ui::icons::lead(m), Role::Accent);
         }
     }
     mark(a.kind)
@@ -713,7 +713,7 @@ impl TreeData for AData {
                 let mut x = Row::new(label);
                 x.depth = *depth;
                 x.fold = Fold::Leaf;
-                x.lead = Some(("⎇", Role::Muted));
+                x.lead = Some((crate::ui::icons::lead("⎇"), Role::Muted));
                 if let Some(b) = self.2.get(i) {
                     x.cells = &b.cells;
                 }
@@ -728,7 +728,7 @@ impl TreeData for AData {
                 let mut x = Row::new(label);
                 x.depth = *depth;
                 x.fold = Fold::Leaf;
-                x.lead = Some(("#", pr_role(state)));
+                x.lead = Some((crate::ui::icons::lead("#"), pr_role(state)));
                 if let Some(b) = self.2.get(i) {
                     x.cells = &b.cells;
                 }

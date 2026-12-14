@@ -61,6 +61,10 @@ pub struct KindSpec {
     pub label: &'static str,
     /// The lead mark of its rows; unique.
     pub mark: char,
+    /// The emoji icon of its rows (one codepoint, 1 or 2 cells; docs/design/tui/21-icons-handoff.md).
+    /// Drawn instead of `mark` unless the terminal is plain (`NO_COLOR`, `TERM=linux|dumb`,
+    /// `NEIL_ICONS=plain`); unique.
+    pub icon: &'static str,
     /// The letter after `a` that adds one; unique among kinds and the picker's own entries.
     pub add: Option<char>,
     pub origin: Origin,
@@ -80,12 +84,14 @@ const fn row(
     stored: &'static str,
     label: &'static str,
     mark: char,
+    icon: &'static str,
 ) -> KindSpec {
     KindSpec {
         kind,
         stored,
         label,
         mark,
+        icon,
         add: None,
         origin: Origin::Derived,
         polled: false,
@@ -100,41 +106,47 @@ pub const KINDS: &[KindSpec] = &[
     KindSpec {
         add: Some('l'),
         can_need: true,
-        ..row(ActivityKind::Local, "local", "local session", '●')
+        ..row(ActivityKind::Local, "local", "local session", '●', "✳")
     },
     KindSpec {
         add: Some('c'),
         can_need: true,
-        ..row(ActivityKind::Cloud, "cloud", "cloud session", '◆')
+        ..row(ActivityKind::Cloud, "cloud", "cloud session", '◆', "🌐")
     },
     KindSpec {
         add: Some('t'),
-        ..row(ActivityKind::Terminal, "terminal", "terminal", '$')
+        ..row(ActivityKind::Terminal, "terminal", "terminal", '$', "💻")
     },
-    row(ActivityKind::Pr, "pr", "pull request", '#'),
+    row(ActivityKind::Pr, "pr", "pull request", '#', "🔀"),
     KindSpec {
         origin: Origin::Hidden,
         can_need: true,
-        ..row(ActivityKind::Slack, "slack", "Slack thread", '@')
+        ..row(ActivityKind::Slack, "slack", "Slack thread", '@', "💬")
     },
     KindSpec {
         add: Some('p'),
         origin: Origin::Direct,
         polled: true,
         can_need: true,
-        ..row(ActivityKind::WatchPr, "watch_pr", "watched PR", '◎')
+        ..row(ActivityKind::WatchPr, "watch_pr", "watched PR", '◎', "👀")
     },
     KindSpec {
         add: Some('w'),
         origin: Origin::Direct,
         can_need: true,
-        ..row(ActivityKind::WatchCmd, "watch_cmd", "command watcher", '⟳')
+        ..row(
+            ActivityKind::WatchCmd,
+            "watch_cmd",
+            "command watcher",
+            '⟳',
+            "🔁",
+        )
     },
     KindSpec {
         add: Some('n'),
         origin: Origin::Direct,
         item: true,
-        ..row(ActivityKind::Note, "note", "note", '✎')
+        ..row(ActivityKind::Note, "note", "note", '✎', "📝")
     },
     KindSpec {
         add: Some('i'),
@@ -142,7 +154,7 @@ pub const KINDS: &[KindSpec] = &[
         polled: true,
         parent_of_sessions: true,
         item: true,
-        ..row(ActivityKind::Issue, "issue", "issue", '⊙')
+        ..row(ActivityKind::Issue, "issue", "issue", '⊙', "📌")
     },
     KindSpec {
         add: Some('r'),
@@ -150,7 +162,7 @@ pub const KINDS: &[KindSpec] = &[
         polled: true,
         can_need: true,
         item: true,
-        ..row(ActivityKind::Run, "run", "workflow run", '≫')
+        ..row(ActivityKind::Run, "run", "workflow run", '≫', "🚦")
     },
     KindSpec {
         add: Some('e'),
@@ -158,14 +170,14 @@ pub const KINDS: &[KindSpec] = &[
         can_need: true,
         parent_of_sessions: true,
         item: true,
-        ..row(ActivityKind::Ext, "ext", "external item", '⊞')
+        ..row(ActivityKind::Ext, "ext", "external item", '⊞', "🧩")
     },
     KindSpec {
         add: Some('d'),
         origin: Origin::Direct,
         can_need: true,
         item: true,
-        ..row(ActivityKind::Service, "service", "service", '⇄')
+        ..row(ActivityKind::Service, "service", "service", '⇄', "🔧")
     },
 ];
 

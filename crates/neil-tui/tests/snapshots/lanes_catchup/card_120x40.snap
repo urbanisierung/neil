@@ -1,8 +1,8 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●1 (1) ───────┐┏ ▶ Activities (14) ━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
-│   Widgets        ●1 14 │┃   ⟳ build green               !✗ ┃│Catch-up                                                │
-│                        │┃   ⟳ Add retries                ✓ ┃│What changed in the last 12 min                         │
+│   Widgets        ●1 14 │┃   🔁 build green              !✗ ┃│Catch-up                                                │
+│                        │┃   🔁 Add retries               ✓ ┃│What changed in the last 12 min                         │
 │                        │┃ ▸ ≡ fix flaky test in … (1…  ✓12 ┃│                                                        │
 │                        │┃                                  ┃│✓ done 1 · ✗ failed 1                                   │
 │                        │┃                                  ┃│                                                        │
@@ -43,7 +43,7 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh..................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g........................gh.ggkk..........................gj.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g........................gh.ggk.k.........................gj.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh.gggg.........................jjj.hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
@@ -83,7 +83,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
-.oooooooooooooooooooooooo..oooooooooooooooooooooooooooooooooo...........................................................
+.oooooooooooooooooooooooo..oooo.ooooooooooooooooooooooooooooo...........................................................
 ........................................................................................................................
 ........................................................................................................................
 ........................................................................................................................

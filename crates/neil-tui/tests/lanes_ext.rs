@@ -389,7 +389,7 @@ fn rows_show_the_state_glyphs_and_needs_you() {
         assert!(line("Dark the").contains('●'), "done: {s}");
         assert!(line("Flaky exp").contains('○'), "open: {s}");
         assert!(line("Not repo").contains('…'), "unknown until read: {s}");
-        assert!(line("Flaky exp").contains('⊞'), "the kind's mark: {s}");
+        assert!(line("Flaky exp").contains('🧩'), "the kind's mark: {s}");
         // H17/H22: title and status, two columns at most.
         use neil_tui::views::lanes::rows::columns;
         for l in s.lines() {

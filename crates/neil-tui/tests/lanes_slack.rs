@@ -201,7 +201,7 @@ fn rows_are_badged_from_the_mention_state() {
         assert!(u.contains("unverified"), "unverified shows its word: {s}");
         assert!(!u.contains('!'), "unverified never needs you: {s}");
         assert!(
-            row_line(&s, "Review of").contains('@'),
+            row_line(&s, "Review of").contains('💬'),
             "the kind's mark: {s}"
         );
         t.snapshot("lanes_slack", &format!("rows_nocolor_{c}x{r}"));
