@@ -156,5 +156,11 @@ pub fn view(app: &App) -> Node<Msg> {
     }
     root.extend(toasts::perf_view(app));
     root.extend(toasts::toast_view(app));
+    // Last: the kit's context menu traps the keyboard while open.
+    if let Some(m) = &app.term.menu {
+        root.push(crate::term::menu::view(m, |m| {
+            Msg::Term(crate::term::Msg::Menu(m))
+        }));
+    }
     col("", root)
 }

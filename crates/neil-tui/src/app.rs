@@ -622,7 +622,11 @@ impl Program for App {
     }
 
     fn text_key(&self, k: &KeyEvent) -> Option<Msg> {
-        if !views::types(k) || !self.layers.is_empty() || self.dialogs.open.is_some() {
+        if !views::types(k)
+            || !self.layers.is_empty()
+            || self.dialogs.open.is_some()
+            || self.term.menu.is_some()
+        {
             return None;
         }
         views::lanes::text_key(self, k)
@@ -726,6 +730,10 @@ impl Program for App {
     fn key(&self, k: &KeyEvent, _kitty: bool) -> Option<Msg> {
         if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
             return Some(Msg::Rt(RtMsg::Quit));
+        }
+        // The terminal's context menu is modal: keys its list does not take are dropped.
+        if self.term.menu.is_some() {
+            return None;
         }
         // 6.7: also here, for a field the shell treats as modal (the reply field).
         if let Some(m) = views::home::paste::intercept(self, k) {

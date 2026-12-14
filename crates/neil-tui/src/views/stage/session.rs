@@ -311,6 +311,9 @@ pub fn strip(app: &App, k: &TermKey, idle: &str) -> (String, &'static str) {
     if let Some(n) = &t.note {
         return (n.clone(), "text-muted");
     }
+    if v.and_then(|v| v.sel).is_some() {
+        return (term::SEL_HINT.into(), "text-info");
+    }
     let Some(v) = v else {
         return (idle.into(), "text-muted");
     };
@@ -334,7 +337,7 @@ pub fn strip(app: &App, k: &TermKey, idle: &str) -> (String, &'static str) {
     }
     if t.live(k) {
         (
-            "Ctrl+g Esc leaves · Ctrl+g l look · Ctrl+g n not now · Ctrl+g z full screen".into(),
+            "Ctrl+g Esc leaves · Ctrl+g c copy · Ctrl+g l look · Ctrl+g n not now · right-click menu".into(),
             "text-muted",
         )
     } else {

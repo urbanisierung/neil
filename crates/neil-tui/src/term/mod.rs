@@ -11,6 +11,7 @@ pub mod feed;
 pub mod find;
 pub mod host;
 pub mod input;
+pub mod menu;
 pub mod pane;
 pub mod persist;
 pub mod select;
@@ -177,6 +178,13 @@ pub enum Msg {
     Scroll(TermKey, i32),
     Live(TermKey),
     Copy(TermKey),
+    /// The right-click menu of a pane (open at a screen cell, or act on it).
+    OpenMenu(TermKey, (u16, u16)),
+    Menu(menu::MenuMsg),
+    /// Paste the system clipboard into the pane (read off the loop).
+    PasteClip(TermKey),
+    /// The clipboard text read for `PasteClip`.
+    PasteTo(TermKey, String),
     Find(TermKey),
     /// The terminal takes the whole screen (`Ctrl+g z`), or gives it back (`None`).
     Full(Option<TermKey>),
@@ -231,6 +239,8 @@ pub struct Terms {
     pub shells: Vec<HostRef>,
     press: Option<Press>,
     next_hit: u32,
+    /// The open right-click menu.
+    pub menu: Option<menu::Menu>,
 }
 
 /// Lines a wheel notch scrolls.
@@ -344,7 +354,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 t.set_back(&k, b);
             }
         }
-        Msg::Out(Out::Tail(_, text)) => copy(t, fx, &text),
+        Msg::Out(Out::Tail(_, text)) => copy(app, fx, &text),
         Msg::Watch(k, h) => t.watch(k, Some(h.0)),
         Msg::Unwatch(k) => {
             t.views.remove(&k);
@@ -379,7 +389,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 t.write(&k, input::paste(&s, modes));
             }
         }
-        Msg::Mouse(k, ev, now) => mouse(t, k, &ev, now, fx),
+        Msg::Mouse(k, ev, now) => mouse(app, k, &ev, now, fx),
         Msg::Scroll(k, d) => {
             let b = t.views.get(&k).map_or(0, |v| v.back);
             t.set_back(&k, b.saturating_add_signed(d as isize));
@@ -387,11 +397,43 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Live(k) => t.set_back(&k, 0),
         Msg::Copy(k) => {
             let Some(v) = t.views.get(&k) else { return };
+            let first = v.frame.first_line();
             let text = match &v.sel {
-                Some(s) => select::text(s, &v.frame.grid, v.frame.first_line()),
+                // A selection that starts above the frame (Select all) reads the host's
+                // history off the loop; its answer comes back as `Out::Tail`.
+                Some(s) if s.ordered().0.0 < first && t.feed.is_some() => {
+                    let last = first + v.frame.grid.rows.len();
+                    t.send(Cmd::Tail(k, last.saturating_sub(s.ordered().0.0)));
+                    return;
+                }
+                Some(s) => select::text(s, &v.frame.grid, first),
                 None => screen_text(&v.frame.grid),
             };
-            copy(t, fx, &text);
+            copy(app, fx, &text);
+        }
+        Msg::OpenMenu(k, (x, y)) => {
+            if t.views.contains_key(&k) {
+                let at = menu::place(x, y, app.cols, app.rows);
+                t.menu = Some(menu::Menu { key: k, at, sel: 0 });
+                fx.focus = Some(menu::ID.into());
+            }
+        }
+        Msg::Menu(m) => menu_update(app, m, fx),
+        Msg::PasteClip(k) => match &app.jobs {
+            Some(j) => j.run(move |out| {
+                out(match neil_ui::clip::paste() {
+                    Ok(s) => RootMsg::Term(Msg::PasteTo(k, s.to_string())),
+                    Err(e) => RootMsg::Rt(crate::rt::RtMsg::Row(crate::views::toasts::Msg::Toast(
+                        crate::ui::Kind::Warning,
+                        format!("Nothing pasted: {e}"),
+                    ))),
+                })
+            }),
+            None => t.note = Some("Paste with your terminal's paste key".into()),
+        },
+        Msg::PasteTo(k, s) => {
+            let modes = t.views.get(&k).map(|v| v.frame.modes).unwrap_or_default();
+            t.write(&k, input::paste(&s, modes));
         }
         Msg::Find(k) => {
             if let Some(v) = t.views.get_mut(&k) {
@@ -426,13 +468,68 @@ fn screen_text(g: &Grid) -> String {
     s
 }
 
-fn copy(t: &mut Terms, fx: &mut Fx, text: &str) {
+/// Copies `text`: OSC 52 to the outer terminal (works over SSH and in tmux with
+/// `set-clipboard on`), plus the system clipboard helper (wl-copy, xclip, pbcopy) as a
+/// fallback on a local desktop, run off the loop. A strip note and a toast say how much.
+fn copy(app: &mut App, fx: &mut Fx, text: &str) {
     if text.is_empty() {
-        t.note = Some("Nothing to copy".into());
+        app.term.note = Some("Nothing to copy".into());
         return;
     }
     fx.emit.extend(select::osc52(text));
-    t.note = Some(format!("Copied {} characters", text.chars().count()));
+    let remote = ["SSH_CONNECTION", "SSH_TTY"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some());
+    if let (Some(j), false) = (&app.jobs, remote) {
+        let s = text.to_string();
+        // Best effort: OSC 52 already went out; a missing helper is not an error here.
+        j.run(move |_| {
+            let _ = neil_ui::clip::copy_wait(&s);
+        });
+    }
+    let n = text.chars().count();
+    app.term.note = Some(format!("Copied {n} characters"));
+    crate::views::toasts::toast(app, crate::ui::Kind::Success, &format!("Copied {n} chars"));
+}
+
+/// A message of the right-click menu.
+fn menu_update(app: &mut App, m: menu::MenuMsg, fx: &mut Fx) {
+    let Some(open) = app.term.menu.as_mut() else {
+        return;
+    };
+    let k = open.key.clone();
+    let item = match m {
+        menu::MenuMsg::Sel(i) => {
+            open.sel = i.min(menu::ITEMS.len() - 1);
+            return;
+        }
+        menu::MenuMsg::Close => None,
+        menu::MenuMsg::Run(i) => Some(i),
+    };
+    app.term.menu = None;
+    if let Some(v) = app.term.views.get(&k) {
+        fx.focus = Some(v.hit.to_string());
+    }
+    match item {
+        Some(menu::Item::Copy) => update(app, Msg::Copy(k), fx),
+        Some(menu::Item::Paste) => update(app, Msg::PasteClip(k), fx),
+        Some(menu::Item::SelectAll) => {
+            if let Some(v) = app.term.views.get_mut(&k) {
+                let last = v.frame.first_line() + v.frame.grid.rows.len().saturating_sub(1);
+                let mut s = select::Selection::start((0, 0), select::Mode::Line, &v.frame.grid, 0);
+                s.extend((last, 0), &v.frame.grid, v.frame.first_line());
+                v.sel = Some(s);
+            }
+            update(app, Msg::Copy(k), fx);
+        }
+        Some(menu::Item::Clear) => {
+            if let Some(v) = app.term.views.get_mut(&k) {
+                v.sel = None;
+            }
+            app.term.note = None;
+        }
+        None => {}
+    }
 }
 
 /// A key on a pane: in terminal focus it is routed to the PTY or to Neil, else it is a
@@ -516,9 +613,7 @@ fn key(app: &mut App, k: TermKey, ev: &KeyEvent, fx: &mut Fx) {
                         crate::views::dialogs::attach::from_lane(app, id, title, clip, fx);
                     }
                 }
-                input::Act::Paste => {
-                    t.note = Some("Paste with your terminal's paste key".into());
-                }
+                input::Act::Paste => update(app, Msg::PasteClip(k), fx),
                 input::Act::Menu => {
                     // The menu is the reducer's (`Ctrl+K`); the terminal gives up the keys.
                     update(app, Msg::Leave, fx);
@@ -556,6 +651,10 @@ fn pane_key(ev: &KeyEvent) -> bool {
         }
 }
 
+/// What the strip shows while a selection is up (it was copied when the drag ended).
+pub const SEL_HINT: &str =
+    "Selected · Ctrl+Shift+C or Ctrl+g c copy · right-click menu · Shift+drag over mouse apps";
+
 /// What the strip shows while `Ctrl+g` waits for its key.
 pub const PREFIX_HINT: &str =
     "Ctrl+g: Esc leave · g send Ctrl+g · c copy · / find · z full screen · [ ] tabs · s shell";
@@ -568,7 +667,21 @@ fn cell(v: &View, ev: &MouseEvent) -> Option<(u16, usize)> {
     Some((x, row_at(&v.frame.grid, a, y)?))
 }
 
-fn mouse(t: &mut Terms, k: TermKey, ev: &MouseEvent, now: Instant, fx: &mut Fx) {
+fn mouse(app: &mut App, k: TermKey, ev: &MouseEvent, now: Instant, fx: &mut Fx) {
+    if let Some(m) = app.term.menu.as_ref() {
+        // The open menu takes the pointer: a row runs, hover selects, a press elsewhere closes.
+        let i = menu::at(m, ev.column, ev.row);
+        let msg = match (ev.kind, i) {
+            (MouseEventKind::Down(MouseButton::Left), Some(i)) => {
+                menu::MenuMsg::Run(menu::ITEMS[i])
+            }
+            (MouseEventKind::Moved | MouseEventKind::Drag(_), Some(i)) => menu::MenuMsg::Sel(i),
+            (MouseEventKind::Down(_), None) => menu::MenuMsg::Close,
+            _ => return,
+        };
+        return menu_update(app, msg, fx);
+    }
+    let t = &mut app.term;
     let Some(v) = t.views.get_mut(&k) else { return };
     let Some((col, row)) = cell(v, ev) else {
         return;
@@ -640,6 +753,7 @@ fn mouse(t: &mut Terms, k: TermKey, ev: &MouseEvent, now: Instant, fx: &mut Fx) 
             let Some(p) = t.press.as_ref().filter(|p| p.key == k) else {
                 return;
             };
+            let mut done = false;
             if p.app {
                 let r = u16::try_from(row).unwrap_or(u16::MAX);
                 if let Some(b) = input::mouse(ev, col, r, v.frame.modes) {
@@ -650,6 +764,8 @@ fn mouse(t: &mut Terms, k: TermKey, ev: &MouseEvent, now: Instant, fx: &mut Fx) 
                 if up && s.is_empty() && p.count == 1 {
                     v.sel = None;
                 }
+                // The end of a selection copies it (as xterm's select-to-copy).
+                done = up && v.sel.is_some();
             }
             if up {
                 // Keep the press for a double click; only the drag ends.
@@ -657,6 +773,14 @@ fn mouse(t: &mut Terms, k: TermKey, ev: &MouseEvent, now: Instant, fx: &mut Fx) 
                     p.app = false;
                 }
             }
+            if done {
+                update(app, Msg::Copy(k), fx);
+            }
+        }
+        MouseEventKind::Down(MouseButton::Right) if !app_mouse => {
+            fx.focus = Some(v.hit.to_string());
+            t.focus = Some(k.clone());
+            update(app, Msg::OpenMenu(k, (ev.column, ev.row)), fx);
         }
         _ => {
             if app_mouse && t.focus.as_ref() == Some(&k) {
@@ -682,8 +806,9 @@ pub fn raw_mouse(
         ev.kind,
         MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
     );
-    let k = match (&t.press, held) {
-        (Some(p), true) => p.key.clone(),
+    let k = match (&t.press, held, &t.menu) {
+        (_, _, Some(m)) => m.key.clone(),
+        (Some(p), true, _) => p.key.clone(),
         _ => t.by_hit(&under?.id)?.clone(),
     };
     Some(RootMsg::Term(Msg::Mouse(k, *ev, now)))

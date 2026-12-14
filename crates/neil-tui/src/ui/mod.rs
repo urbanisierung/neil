@@ -12,7 +12,8 @@ pub use cascivo_tui::prelude::{
 };
 /// Kit helpers that replaced Neil's own: OSC 52 copy, OSC 8 links, spinner, styled runs.
 pub use cascivo_tui::widgets::{
-    OSC52_MAX, Run, Spinner, clipboard_copy_truncated, hyperlink, rich, spinner, spinner_frame,
+    Command, OSC52_MAX, Run, Spinner, clipboard_copy_truncated, context_menu, hyperlink, rich,
+    spinner, spinner_frame,
 };
 
 pub mod chart;

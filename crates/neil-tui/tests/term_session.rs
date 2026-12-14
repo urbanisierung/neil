@@ -252,3 +252,99 @@ fn staged_attachments_go_before_the_users_enter() {
     assert!(w.ends_with("\r\r"), "{w:?}");
     assert!(r.t.core.app.dialogs.attach.tray.staged_for(&id).is_empty());
 }
+
+/// The screen cell of the first `needle` on screen.
+fn spot(r: &Rig, needle: &str) -> (u16, u16) {
+    let s = r.t.render();
+    let (y, line) = s
+        .lines()
+        .enumerate()
+        .find(|(_, l)| l.contains(needle))
+        .unwrap();
+    let x = line[..line.find(needle).unwrap()].chars().count() as u16;
+    (x, y as u16)
+}
+
+fn emitted(r: &Rig) -> String {
+    String::from_utf8(r.t.core.emitted.clone()).unwrap()
+}
+
+#[test]
+fn the_end_of_a_drag_copies_and_toasts() {
+    let mut r = Rig::new(120, 40);
+    let (x, y) = spot(&r, "src  tests");
+    r.t.drag((x, y), (x + 8, y));
+    let out = emitted(&r);
+    assert!(out.contains("\x1b]52;c;c3JjICB0ZXN0"), "{out:?}");
+    let s = r.t.render();
+    assert!(s.contains("Copied 9 chars"), "toast:\n{s}");
+    // A plain click (no drag) copies nothing.
+    r.t.core.emitted.clear();
+    r.t.advance(1000).click(x, y);
+    assert!(r.t.core.emitted.is_empty());
+}
+
+#[test]
+fn right_click_menu_runs_by_key_and_by_click() {
+    let mut r = Rig::new(120, 40);
+    let (x, y) = spot(&r, "src  tests");
+    r.t.right_click(x, y);
+    let s = r.t.render();
+    for l in ["Copy", "Paste", "Select all", "Clear selection"] {
+        assert!(s.contains(l), "{l}:\n{s}");
+    }
+    assert!(r.t.core.app.term.menu.is_some());
+    // Esc closes; nothing reaches the PTY.
+    r.t.press("esc");
+    assert!(r.t.core.app.term.menu.is_none());
+    assert!(r.written().is_empty());
+    // Keyboard: down twice to "Select all", Enter copies every line.
+    r.t.right_click(x, y)
+        .press("down")
+        .press("down")
+        .press("enter");
+    assert!(r.t.core.app.term.menu.is_none());
+    assert!(r.t.core.app.term.views[&r.key].sel.is_some());
+    let out = emitted(&r);
+    assert!(out.starts_with("\x1b]52;c;"), "{out:?}");
+    // Clear selection by click on its row.
+    r.t.right_click(x, y);
+    let at = r.t.core.app.term.menu.as_ref().unwrap().at;
+    r.t.click(at.0 + 2, at.1 + 4);
+    assert!(r.t.core.app.term.menu.is_none());
+    assert!(r.t.core.app.term.views[&r.key].sel.is_none());
+    // A press outside the box closes it.
+    r.t.right_click(x, y).click(0, 0);
+    assert!(r.t.core.app.term.menu.is_none());
+}
+
+#[test]
+fn mouse_apps_get_the_right_click_and_shift_drag_still_selects() {
+    use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let mut r = Rig::new(120, 40);
+    r.eng.feed(b"\x1b[?1000h\x1b[?1006h");
+    r.pump();
+    let (x, y) = spot(&r, "src  tests");
+    r.t.press("enter").right_click(x, y);
+    assert!(
+        r.t.core.app.term.menu.is_none(),
+        "the app asked for the mouse"
+    );
+    assert!(r.written().starts_with(b"\x1b[<2;"));
+    let ev = |kind, col| {
+        neil_tui::rt::Input::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row: y,
+            modifiers: KeyModifiers::SHIFT,
+        })
+    };
+    let now = Instant::now() + Duration::from_secs(5);
+    r.t.core
+        .input(ev(MouseEventKind::Down(MouseButton::Left), x), now);
+    r.t.core
+        .input(ev(MouseEventKind::Drag(MouseButton::Left), x + 8), now);
+    r.t.core
+        .input(ev(MouseEventKind::Up(MouseButton::Left), x + 8), now);
+    assert!(emitted(&r).contains("c3JjICB0ZXN0"), "{:?}", emitted(&r));
+}
