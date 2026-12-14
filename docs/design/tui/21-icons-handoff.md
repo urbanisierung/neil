@@ -23,7 +23,7 @@ No separate kinds exist for GitHub review, Slack mention or reminder; they ride 
 
 ## Width
 
-Icons are single codepoints (no VS16, no ZWJ). `ui/icons.rs::lead` pads every lead to two cells in emoji mode, so `🔀`, `✳ ` and the one-cell `⎇`, `#`, `≡`, `!` leads of branch, PR and title rows start their labels in one column. Painting goes through ratatui's buffer (`unicode-width`), which blanks the right half of a wide glyph and cuts it cleanly at an edge. Tests assert the widths.
+Icons are single codepoints (no VS16, no ZWJ). `ui/icons.rs::lead` pads every lead to two cells in emoji mode, so `🔀`, `✳ ` and the one-cell `⎇` and `#` leads of branch and PR rows (and other agents' marks) start their labels in one column. Painting goes through ratatui's buffer (`unicode-width`), which blanks the right half of a wide glyph and cuts it cleanly at an edge. Tests assert the widths.
 
 ## Fallback
 
