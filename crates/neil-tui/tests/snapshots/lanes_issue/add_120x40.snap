@@ -1,12 +1,12 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●1 (1) ───────┐┌ ▶ Activities (6) ────────────────┐┌ Details ───────────────────────────────────────────────┐
-│   Widgets         ●1 6 ││   ◎ Review: new cache     !…···  ││Review: new cache                                       │
-│                        ││   ⊙ #15 Not read yet           … ││watched PR                                              │
-│                        ││   ⊙ #7 Port to the old API     ⊘ ││                                                        │
-│                        ││   ⊙ #9 Dark mode toggle        ● ││!…···                                                   │
-│                        ││ ▾ ⊙ #12 Login times out        ○ ││State      not read yet (needs gh)                      │
-│                        ││    ● Fix the login timeout       ││Review     requested from you                           │
+│   Widgets         ●1 6 ││   👀 Review: new cache    !…···  ││Review: new cache                                       │
+│                        ││   📌 #15 Not read yet          … ││watched PR                                              │
+│                        ││   📌 #7 Port to the old API    ⊘ ││                                                        │
+│                        ││   📌 #9 Dark mode toggle       ● ││!…···                                                   │
+│                        ││ ▾ 📌 #12 Login times out       ○ ││State      not read yet (needs gh)                      │
+│                        ││    ✳  Fix the login timeout      ││Review     requested from you                           │
 │                        ││                                  ││                                                        │
 │                        │┏ Add an issue · Widgets · acme/widgets ━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                         │
 │                        │┃ Filter or number: ▏                                              ┃                         │
@@ -43,11 +43,11 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gg..................................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g........................gg.ggmm..........................gg.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gg.ggmm..........................gg.gg........................................................g
-g........................gg.ggmm..........................gj.ggkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
-g........................gg.ggmm..........................gm.gg........................................................g
-g........................gg..gghh............................gg........................................................g
+g........................gg.ggm.m.........................gg.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g........................gg.ggm.m.........................gg.gg........................................................g
+g........................gg.ggm.m.........................gj.ggkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
+g........................gg.ggm.m.........................gm.gg........................................................g
+g........................gg..gghhh...........................gg........................................................g
 g........................gg..................................gg........................................................g
 g........................ghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.........................g
 g........................gh..................................................................h.........................g
@@ -83,7 +83,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
-.oooooooooooooooooooooooo..oooooooooooooooooooooooooooooooooo...........................................................
+.oooooooooooooooooooooooo..oooo.ooooooooooooooooooooooooooooo...........................................................
 ........................................................................................................................
 ........................................................................................................................
 ........................................................................................................................

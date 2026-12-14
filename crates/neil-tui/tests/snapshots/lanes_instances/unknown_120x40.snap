@@ -1,8 +1,8 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┏ ▶ Projects (1) ━━━━━━━━┓┌ Activities (2) ──────────────────┐┌ Details ───────────────────────────────────────────────┐
-┃   Billing            2 ┃│   ● triage flaky test            ││triage flaky test                                       │
-┃                        ┃│   ● post release notes         ⧉ ││local session                                           │
+┃   Billing            2 ┃│   ✳  triage flaky test           ││triage flaky test                                       │
+┃                        ┃│   ✳  post release notes        ⧉ ││local session                                           │
 ┃                        ┃│                                  ││                                                        │
 ┃                        ┃│                                  ││Repository acme/widgets                                 │
 ┃                        ┃│                                  ││Account    default                                      │
@@ -43,7 +43,7 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 hhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 h........................hg..................................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-h........................hg.gghh...........................m.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+h........................hg.gghhh..........................m.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 h........................hg..................................gg........................................................g
 h........................hg..................................gg........................................................g
 h........................hg..................................gg........................................................g

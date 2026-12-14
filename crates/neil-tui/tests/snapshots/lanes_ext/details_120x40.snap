@@ -1,10 +1,10 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●1 (1) ───────┐┏ ▶ Activities (4) ━━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
-│   Widgets         ●1 4 │┃   ⊞ Docs for v2               !? ┃│Docs for v2                                             │
-│                        │┃   ⊞ Not reported yet           … ┃│external item                                           │
-│                        │┃   ⊞ Dark theme                 ● ┃│                                                        │
-│                        │┃   ⊞ Flaky export test          ○ ┃│!?                                                      │
+│   Widgets         ●1 4 │┃   🧩 Docs for v2              !? ┃│Docs for v2                                             │
+│                        │┃   🧩 Not reported yet          … ┃│external item                                           │
+│                        │┃   🧩 Dark theme                ● ┃│                                                        │
+│                        │┃   🧩 Flaky export test         ○ ┃│!?                                                      │
 │                        │┃                                  ┃│State      waiting · waiting for your answer            │
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│Repository —                                            │
@@ -43,9 +43,9 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh..................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g........................gh.ggmm..........................gg.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh.ggmm..........................gj.hg........................................................g
-g........................gh.ggmm..........................gm.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
+g........................gh.ggm.m.........................gg.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g........................gh.ggm.m.........................gj.hg........................................................g
+g........................gh.ggm.m.........................gm.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
@@ -83,7 +83,7 @@ gggggggggggggggggkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
-.oooooooooooooooooooooooo..oooooooooooooooooooooooooooooooooo...........................................................
+.oooooooooooooooooooooooo..oooo.ooooooooooooooooooooooooooooo...........................................................
 ........................................................................................................................
 ........................................................................................................................
 ........................................................................................................................
