@@ -40,6 +40,41 @@ neil project show Billing
 neil project list | rename | repos | account | archive | rm | refresh | set-account
 ```
 
+### Sub-projects, tree order and working folders
+
+These commands are the stable contract the magic palette plugin uses (docs/MAGIC.md).
+
+```
+neil project new "api" --parent 1       # a sub-project; prints its id
+neil project move 3 1                   # under project 1
+neil project move 3                     # back to the top level
+neil project dirs 3 --json
+neil spawn --project 3 ...              # the new session is filed into project 3
+```
+
+- `new --parent ID` fails when the parent is missing, the tree would be too deep or the name is bad.
+- `move ID [PARENT_ID]` exits 1 on a loop, a too deep tree or a missing parent, and 3 when `ID`
+  itself is missing.
+- `list --json` is in tree order: parents before children, siblings by `ord,id`. Archived
+  projects are included. The old keys stay; `parent_id`, `depth` (0 = top), `path` (ancestor
+  names joined by ` / `), `children` (direct sub-projects) and `activities` are new.
+
+```json
+[{"id":3,"name":"api","parent_id":1,"depth":1,"path":"Billing / api","note":"","account":"work",
+  "repos":["acme/api"],"archived":false,"children":0,"activities":4}]
+```
+
+- `dirs ID [--json]` lists folders a local session of the project may start in, best first, at
+  most 20. Each is canonical, exists and lies inside the `work_dirs` of the effective profile
+  (`--profile`, else the project's account if it is a profile, else the default). Sources:
+  `recent` (folders of the project's local sessions, newest first), `repo` (git checkouts 1 to 2
+  levels under a work dir whose `origin`, read from `.git/config`, matches the project's repo
+  patterns) and `work_dir` (the roots). A path appears once.
+
+```json
+[{"path":"/home/u/src/acme/api","label":"acme/api","source":"repo"}]
+```
+
 **State of polled rows.** A kind that changes on its own (a watched PR today) is read by one
 generic poll: at most every 120 s (30 s while it runs), 8 rows at a time, the selected row
 first, never on the UI thread. Only the leader instance reads (docs/PROFILES.md); it stores

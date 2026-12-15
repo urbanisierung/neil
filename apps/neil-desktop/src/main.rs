@@ -61,6 +61,7 @@ mod sessions;
 mod slack_post;
 mod slack_thread;
 mod source;
+mod spawn_inbox;
 mod startup;
 mod subscribe;
 #[cfg(feature = "app-handle")]
@@ -455,8 +456,30 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             route,
             print_url,
             allow_secrets_cloud,
+            project,
+            detach,
+            json,
         }) => {
+            if detach {
+                // Only writes a request file: no wire, no claude (C6).
+                let (Some(project), Some(dir)) = (project, dir) else {
+                    return Err(anyhow!("--detach needs --project and --dir"));
+                };
+                return spawn_inbox::detach(
+                    &cli_cfg!(&paths),
+                    cli.profile.as_deref(),
+                    project,
+                    &dir,
+                    &task,
+                    json,
+                );
+            }
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            if let Some(p) = project
+                && w.db.project_get(p)?.is_none()
+            {
+                return Err(anyhow!("no project {p} (see `neil project list`)"));
+            }
             let repo_slug = repo.as_deref().map(parse::<RepoSlug>).transpose()?;
             let mut env = env;
             let mut local = local;
@@ -548,7 +571,10 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
                 add_dirs: Vec::new(),
                 ..Default::default()
             };
-            let id = w.orchestrator.spawn(req).await?;
+            let id = match project {
+                Some(p) => projects_cmd::spawn_into(&w, req, Some(p)).await?,
+                None => w.orchestrator.spawn(req).await?,
+            };
             println!("{id}");
             // Host the session in-process until it ends (or Ctrl-C).
             let ctrl_c = tokio::signal::ctrl_c();
@@ -609,7 +635,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
         }
         Some(Cmd::Project(c)) => {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
-            projects_cmd::run_project(&w, c)
+            projects_cmd::run_project(&w, c, cli.profile.as_deref())
         }
         Some(Cmd::Accounts(a)) => {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
@@ -655,7 +681,11 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             cli_cfg!(&paths);
             plugin::cli(&paths, c)
         }
-        Some(Cmd::Open { link, no_start }) => {
+        Some(Cmd::Open {
+            link,
+            no_start,
+            json,
+        }) => {
             let cfg = cli_cfg!(&paths);
             match open_cmd::run(
                 &link,
@@ -663,6 +693,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
                 neil_core::config::instance(),
                 no_start,
                 tui_launch::ui(),
+                json,
             )? {
                 open_cmd::Opened::Running => Ok(ExitCode::SUCCESS),
                 open_cmd::Opened::Waiting => Ok(ExitCode::from(1)),

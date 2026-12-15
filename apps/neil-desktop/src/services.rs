@@ -189,6 +189,7 @@ fn autostart_rows(w: &Wire) -> Vec<ActivityId> {
 pub(crate) fn spawn(w: &Arc<Wire>, stop: CancellationToken) {
     neil_orchestrator::service::stop_on_signals(host(w).clone());
     notify_needs(w, stop.clone());
+    crate::spawn_inbox::spawn(w, stop.clone());
     let w = w.clone();
     tokio::spawn(neil_core::task::boxed(async move {
         tokio::select! {
