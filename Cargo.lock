@@ -2278,7 +2278,7 @@ dependencies = [
  "getrandom 0.4.3",
  "neil-core",
  "neil-vt",
- "nix 0.28.0",
+ "nix 0.32.0",
  "portable-pty",
  "serde_json",
  "tempfile",
@@ -2424,7 +2424,7 @@ dependencies = [
  "neil-runner",
  "neil-storage",
  "neil-vt",
- "nix 0.28.0",
+ "nix 0.32.0",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
@@ -2662,7 +2662,6 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.1.1",
  "libc",
- "memoffset",
 ]
 
 [[package]]
