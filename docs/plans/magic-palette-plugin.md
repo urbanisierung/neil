@@ -183,4 +183,4 @@ Multi-instance picker (D8), cloud sessions, activities list/filing in palette, t
 - Delete: with cap `confirm` the action carries `confirm` and runs `rm` directly; else a `confirm` prompt.
 - Hidden `Palette` subcommand appended to `Cmd`; `palette::run` runs blocking in the async arm.
 - `scripts/palette-hash.sh --write|--check` also syncs plugin/shim/index versions with Cargo.toml; CI runs `--check`.
-- `magic palette plugin lint` / `query` run: see end of Lane P report (not in CI).
+- `magic palette plugin lint .` (magic 0.1.17) → `ok`, exit 0. `magic-palette query` unverified: its build needs system xkbcommon headers (smithay-client-toolkit build script fails here).
