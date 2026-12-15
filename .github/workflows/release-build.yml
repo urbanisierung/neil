@@ -88,7 +88,10 @@ jobs:
       # is gated at 20 MiB in perf.yml `tui-probe`; this budget (22 MB) is the loose
       # per-target ceiling: the other targets were never measured, so if one fails here on
       # the first release, set its budget from its logged size + 3%, in its own PR.
+      # Report only while features land, like perf.yml (owner decision 2026-12-11): the
+      # x86_64 Linux build is 23.2 MB (2026-12-14), so a hard gate would block every release.
       - name: Size budget
+        continue-on-error: true
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -155,8 +158,10 @@ jobs:
 
   sign:
     needs: [build, installers]
-    # Sign whatever built; a failed optional target is simply absent.
-    if: ${{ !cancelled() && needs.installers.result == 'success' }}
+    # Every required target must have built: a failed or cancelled leg without
+    # `optional` fails `build` (v0.2.0 went out without aarch64-apple-darwin). A failed
+    # optional target is simply absent (continue-on-error keeps `build` green).
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.installers.result == 'success' }}
     runs-on: ubuntu-24.04
     # Required reviewer (the owner) approves each run; the secret is scoped here.
     environment: release
