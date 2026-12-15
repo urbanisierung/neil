@@ -1,5 +1,5 @@
-//! Deep links: `neil://session/<id>`, `neil://pr/<owner>/<repo>/<number>`, `neil://view/<name>`
-//! (each optionally `?instance=NAME`), and the inbox a running instance reads them from.
+//! Deep links: `neil://session/<id>`, `neil://pr/<owner>/<repo>/<number>`, `neil://view/<name>`,
+//! `neil://project/<id>` (each optionally `?instance=NAME`), and the inbox a running instance reads them from.
 //!
 //! A link only says WHAT TO SHOW. Parsing accepts nothing that could start, stop, send or
 //! delete: the opener (`neil open`, a browser handing over a `neil://` URL, a notification)
@@ -29,6 +29,8 @@ pub enum Target {
         number: u64,
     },
     View(String),
+    /// A project page, by project id.
+    Project(i64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,7 +106,7 @@ impl Link {
             });
         }
         err(
-            "not a Neil link: use neil://session/<id>, neil://pr/<owner>/<repo>/<n>, neil://view/<name>, a pull request URL or a session id",
+            "not a Neil link: use neil://session/<id>, neil://pr/<owner>/<repo>/<n>, neil://view/<name>, neil://project/<id>, a pull request URL or a session id",
         )
     }
 
@@ -139,12 +141,16 @@ impl Link {
                 _ => return err("a pull request number is a positive integer"),
             },
             ["view", v] if VIEWS.contains(v) => Target::View((*v).to_string()),
+            ["project", id] => match id.parse::<i64>() {
+                Ok(n) if n > 0 && !id.starts_with('+') => Target::Project(n),
+                _ => return err("a project id is a positive integer"),
+            },
             ["session", _] => {
                 return err("a session id is hex digits and `-` (8 to 64 characters)");
             }
             _ => {
                 return err(
-                    "unknown link: only session/<id>, pr/<owner>/<repo>/<n> and view/<name> open",
+                    "unknown link: only session/<id>, pr/<owner>/<repo>/<n>, view/<name> and project/<id> open",
                 );
             }
         };
@@ -157,6 +163,7 @@ impl Link {
             Target::Session(id) => format!("session/{id}"),
             Target::Pr { repo, number } => format!("pr/{repo}/{number}"),
             Target::View(v) => format!("view/{v}"),
+            Target::Project(id) => format!("project/{id}"),
         };
         match &self.instance {
             Some(n) => format!("{SCHEME}{body}?instance={n}"),
@@ -261,6 +268,8 @@ mod tests {
                 },
             ),
             ("neil://view/feed".into(), Target::View("feed".into())),
+            ("neil://project/3".into(), Target::Project(3)),
+            ("neil://project/42/".into(), Target::Project(42)),
             (ID.to_uppercase(), Target::Session(ID.into())),
         ] {
             let l = Link::parse(&s).unwrap_or_else(|e| panic!("{s}: {e}"));
@@ -291,6 +300,13 @@ mod tests {
             "neil://view/nope",
             "neil://pr/acme/api/0",
             "neil://pr/acme/api/x",
+            "neil://project/0",
+            "neil://project/-1",
+            "neil://project/+3",
+            "neil://project/x",
+            "neil://project/3/rm",
+            "neil://project/3?delete=1",
+            "neil://project/99999999999999999999",
             "neil://pr/../api/1",
             "neil://session/abc123\n45",
             "https://github.com/acme/api/issues/3",

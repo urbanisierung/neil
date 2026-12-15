@@ -124,3 +124,16 @@ fn without_a_terminal_nothing_is_started_and_the_link_waits() {
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("--no-start"), "{out}");
 }
+
+#[test]
+fn open_json_says_whether_it_was_delivered_and_takes_project_links() {
+    let d = tempfile::tempdir().unwrap();
+    let (code, out) = neil(
+        d.path(),
+        &["open", "--no-start", "--json", "neil://project/3"],
+    );
+    assert_eq!(code, 1, "{out}");
+    let v: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    assert_eq!(v, serde_json::json!({"delivered": false, "running": false}));
+    assert_eq!(inbox(d.path(), None), ["neil://project/3"]);
+}

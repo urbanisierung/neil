@@ -174,3 +174,13 @@ N: see lane N tests. `cargo nextest run -p neil-desktop -p neil-core -p neil-sto
 
 Multi-instance picker (D8), cloud sessions, activities list/filing in palette, task templates/prompts,
 `[cli]` commands, editor views.
+
+## Lane N — deviations (as built)
+
+- C6 `instance` is `"main"` for the default instance.
+- C5 `repo`: origin read from `<dir>/.git/config` (no `git` subprocess); worktrees (`.git` file) skipped.
+- Inbox uid check: file owner must equal the inbox dir owner (neil-core has no libc).
+- `spawn --detach` requires `--local --project --dir` (clap); `--json` requires `--detach`.
+- Consumer notifies only on refusal (`SessionFailed`); success is logged.
+- `neil://project/<id>`: TUI opens Home project page; classic/GUI reducer refuses with a toast.
+- New commands take numeric ids only (`move`, `dirs`, `new --parent`, `spawn --project`); C4 still accepts name or id.

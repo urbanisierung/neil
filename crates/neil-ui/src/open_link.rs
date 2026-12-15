@@ -56,7 +56,7 @@ pub fn session(st: &UiState, link: &Link, own: Option<&str>) -> Result<SessionId
 }
 
 /// A link made for another instance is refused (posted to the wrong data dir, or edited).
-fn own_instance(link: &Link, own: Option<&str>) -> Result<(), String> {
+pub fn own_instance(link: &Link, own: Option<&str>) -> Result<(), String> {
     match link.instance.as_deref() {
         Some(n) if Some(n) != own => Err(format!("link is for instance {n:?}, not this one")),
         _ => Ok(()),
@@ -94,6 +94,8 @@ pub fn open(
             );
             Ok(())
         }
+        // The project page is the terminal UI's Home (it handles the link before this).
+        Target::Project(id) => Err(format!("project {id} opens in the terminal UI only")),
         Target::Session(_) => {
             let id = session(st, link, own)?;
             nav(st, Action::GoView(ViewId::Sessions));
