@@ -174,3 +174,13 @@ N: see lane N tests. `cargo nextest run -p neil-desktop -p neil-core -p neil-sto
 
 Multi-instance picker (D8), cloud sessions, activities list/filing in palette, task templates/prompts,
 `[cli]` commands, editor views.
+
+## Lane P notes (deviations)
+
+- `score`: magic ranks higher = better, so empty-query rows get `score = total - position` (tree order kept).
+- `children` returns the full subtree (descendants, tree order), as planned.
+- Item ids: `p:<id>` (projects mode), `n:<id>` (new mode, Enter = session flow), `s:<token>` (pending dir step).
+- Delete: with cap `confirm` the action carries `confirm` and runs `rm` directly; else a `confirm` prompt.
+- Hidden `Palette` subcommand appended to `Cmd`; `palette::run` runs blocking in the async arm.
+- `scripts/palette-hash.sh --write|--check` also syncs plugin/shim/index versions with Cargo.toml; CI runs `--check`.
+- `magic palette plugin lint` / `query` run: see end of Lane P report (not in CI).
