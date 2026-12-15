@@ -130,6 +130,8 @@ neil connect [NAME] [--test|--on|--off|--forget|--set k=v --token-stdin] [--json
 neil plugin install DIR | list [--json] | enable NAME --grant a,b|--grant-all | disable NAME | remove NAME
 ```
 
+Command palette: `magic palette plugin add urbanisierung/neil` adds Neil's projects and local sessions to the [magic](https://github.com/boringdevtools/magic) palette. See [docs/MAGIC.md](docs/MAGIC.md).
+
 ## Config
 
 `neil.toml` is optional. Layers, lowest first: `/etc/neil`, `$XDG_CONFIG_HOME/neil`, `~/.config/neil`, `%APPDATA%\neil` (Windows), `./neil.toml`, `NEIL_CONFIG`, `--config`. Layers can only narrow guards. See [docs/CONFIG.md](docs/CONFIG.md), [examples/neil.toml](examples/neil.toml), [docs/SECURITY.md](docs/SECURITY.md).

@@ -1,0 +1,2 @@
+> {"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":["terminal","clipboard","confirm","preview"]}
+< {"type":"ready","v":1}

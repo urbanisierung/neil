@@ -1,0 +1,11 @@
+> {"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":["terminal","clipboard","confirm","preview"]}
+> {"type":"frobnicate","id":1}
+> {"type":"query","id":2,"mode":"bogus","text":"","submit":false,"main":false}
+> {"type":"query","id":3,"mode":"projects","text":"","submit":false,"main":false}
+> {"type":"cancel","id":3}
+> {"type":"event","name":"show"}
+> {"type":"effect_result","rid":"x","ok":true}
+< {"type":"ready","v":1}
+< {"id":1,"type":"done"}
+< {"id":2,"type":"done"}
+< {"id":3,"type":"done"}
