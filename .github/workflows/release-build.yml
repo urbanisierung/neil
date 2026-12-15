@@ -122,7 +122,7 @@ jobs:
           cat "$archive.sha256"
           echo "$TARGET=$(cut -d ' ' -f 1 "$archive.sha256")  $archive" >> "$GITHUB_OUTPUT"
           rm -rf "$name"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neil-${{ matrix.target }}
           path: dist/*
@@ -147,7 +147,7 @@ jobs:
           sha256sum install.sh install.ps1 | tee sums
           { echo 'sums<<EOF'; cat sums; echo 'EOF'; } >> "$GITHUB_OUTPUT"
           rm sums
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neil-installers
           path: dist/*
@@ -216,7 +216,7 @@ jobs:
           n_sig="$(find ../sigs -name '*.minisig' | wc -l)"
           [ "$n_sig" -eq "$(wc -l < "$RUNNER_TEMP/expected")" ] || { echo "not every file was signed"; exit 1; }
           ls -l ../sigs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neil-signatures
           path: sigs/*
