@@ -5,6 +5,11 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+# A new push to a branch or PR supersedes its running checks; main keeps every run.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -15,6 +20,8 @@ jobs:
         with: { components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --all --check
+      # Every crate is in release-plz.toml `changelog_include`.
+      - run: sh scripts/check-release-config.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with: { tool: nextest }

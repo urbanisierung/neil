@@ -13,14 +13,18 @@
 publish = false
 git_only = true
 semver_check = false
+# Only `neil-desktop` is processed. Every crate inherits `workspace.package.version`,
+# so bumping it bumps them all. Processing each crate made release-plz look every
+# crate up in the last tag's tree, and a crate added since then (neil-tls, neil-tui,
+# ...) failed the release job ("cannot find package ... in workspace").
+release = false
 # Release only when a release PR (branch `release-plz-*`) is merged.
 release_always = false
 changelog_config = "cliff.toml"
 # 0.x: `feat` bumps the minor version (as the old git-cliff bump did).
 features_always_increment_minor = true
 pr_name = "chore(release): v{{ version }}"
-# All crates read their last release from the shared `vX.Y.Z` tag, but only
-# `neil-desktop` (the `neil` binary) creates it, the release and the changelog.
+# Only `neil-desktop` (the `neil` binary) creates the tag, the release and the changelog.
 git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
@@ -28,7 +32,7 @@ changelog_update = false
 
 [[package]]
 name = "neil-desktop"
-version_group = "neil"
+release = true
 git_tag_enable = true
 git_release_enable = true
 git_release_name = "neil v{{ version }}"
@@ -37,6 +41,7 @@ git_release_name = "neil v{{ version }}"
 git_release_draft = true
 changelog_update = true
 changelog_path = "./CHANGELOG.md"
+# Every crate under crates/ (scripts/check-release-config.sh checks this in CI).
 changelog_include = [
   "neil-anu",
   "neil-backend",
@@ -49,79 +54,14 @@ changelog_include = [
   "neil-plugin",
   "neil-rules",
   "neil-runner",
+  "neil-schema",
   "neil-storage",
+  "neil-subscribe",
+  "neil-tls",
   "neil-tools",
+  "neil-tui",
   "neil-ui",
   "neil-update",
   "neil-vt",
   "neil-workflow",
 ]
-
-# Every other workspace crate shares the version of `neil-desktop`.
-[[package]]
-name = "neil-anu"
-version_group = "neil"
-
-[[package]]
-name = "neil-backend"
-version_group = "neil"
-
-[[package]]
-name = "neil-board"
-version_group = "neil"
-
-[[package]]
-name = "neil-bridge"
-version_group = "neil"
-
-[[package]]
-name = "neil-core"
-version_group = "neil"
-
-[[package]]
-name = "neil-github"
-version_group = "neil"
-
-[[package]]
-name = "neil-narro"
-version_group = "neil"
-
-[[package]]
-name = "neil-orchestrator"
-version_group = "neil"
-
-[[package]]
-name = "neil-plugin"
-version_group = "neil"
-
-[[package]]
-name = "neil-rules"
-version_group = "neil"
-
-[[package]]
-name = "neil-runner"
-version_group = "neil"
-
-[[package]]
-name = "neil-storage"
-version_group = "neil"
-
-[[package]]
-name = "neil-tools"
-version_group = "neil"
-
-[[package]]
-name = "neil-ui"
-version_group = "neil"
-
-[[package]]
-name = "neil-update"
-version_group = "neil"
-
-[[package]]
-name = "neil-vt"
-version_group = "neil"
-
-[[package]]
-name = "neil-workflow"
-version_group = "neil"
