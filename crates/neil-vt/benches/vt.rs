@@ -1,8 +1,9 @@
 //! Hot paths of the terminal engine: feed, screen reads, HTML, probe / decision locate.
-use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use neil_vt::decision::extract_vt;
 use neil_vt::shellmarks::Scanner;
 use neil_vt::{HtmlOpts, ProbePatterns, Size, Vt100Engine, VtEngine, probe, render_html};
+use std::hint::black_box;
 
 const FIXTURES: &[&str] = &[
     "cc_bash_boxed.txt",

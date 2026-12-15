@@ -1,12 +1,13 @@
 //! Per-frame UI view-model work: rail rows, palette.
 mod common;
 use common::*;
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use neil_board::{BoardFilter, BoardInput, build};
 use neil_core::LightRank;
 use neil_ui::fleet_html;
 use neil_ui::palette::{score, search};
 use neil_ui::view::{fleet_rows_for, visible_ids};
+use std::hint::black_box;
 
 const SIZES: [usize; 3] = [20, 200, 2000];
 

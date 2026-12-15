@@ -1,5 +1,6 @@
 //! SQLite hot paths on a 2000-session database.
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
+use std::hint::black_box;
 mod common;
 use common::{SESSIONS, seeded, sid};
 use neil_core::NewEvent;

@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 /// A fresh client config. Cheap: call once per client.
+#[allow(deprecated)] // ring provider lacks PQ kx; intentional until rustls PQ provider is adopted
 pub fn client_config() -> rustls::ClientConfig {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
