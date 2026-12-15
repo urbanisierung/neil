@@ -66,7 +66,7 @@ jobs:
             *) echo "not a release tag: $TAG"; exit 1 ;;
           esac
           printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || { echo "not a release tag: $TAG"; exit 1; }
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
@@ -122,7 +122,7 @@ jobs:
           cat "$archive.sha256"
           echo "$TARGET=$(cut -d ' ' -f 1 "$archive.sha256")  $archive" >> "$GITHUB_OUTPUT"
           rm -rf "$name"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neil-${{ matrix.target }}
           path: dist/*
@@ -135,7 +135,7 @@ jobs:
     outputs:
       sums: ${{ steps.stamp.outputs.sums }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
@@ -147,7 +147,7 @@ jobs:
           sha256sum install.sh install.ps1 | tee sums
           { echo 'sums<<EOF'; cat sums; echo 'EOF'; } >> "$GITHUB_OUTPUT"
           rm sums
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neil-installers
           path: dist/*
@@ -216,7 +216,7 @@ jobs:
           n_sig="$(find ../sigs -name '*.minisig' | wc -l)"
           [ "$n_sig" -eq "$(wc -l < "$RUNNER_TEMP/expected")" ] || { echo "not every file was signed"; exit 1; }
           ls -l ../sigs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neil-signatures
           path: sigs/*
@@ -231,7 +231,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
@@ -241,7 +241,7 @@ jobs:
           path: dist
           pattern: neil-*
           merge-multiple: true
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with: { tool: git-cliff@2.14.2 }
       - name: Install minisign 0.12 (pinned, checksum verified)
         env:

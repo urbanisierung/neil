@@ -13,7 +13,7 @@ neil-rules.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-criterion = { version = "0.5", default-features = false }
+criterion = { version = "0.8", default-features = false }
 proptest.workspace = true
 
 [[bench]]
