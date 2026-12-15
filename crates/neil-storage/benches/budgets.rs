@@ -85,6 +85,26 @@ fn main() {
             ),
             ms(2),
         ),
+        (
+            "find_by_cloud_session_id (index)",
+            median(
+                || {
+                    db.find_by_cloud_session_id("session_nope").unwrap();
+                },
+                200,
+            ),
+            Duration::from_micros(50),
+        ),
+        (
+            "find_by_discovery_key (index)",
+            median(
+                || {
+                    db.find_by_discovery_key("branch:a/b#c").unwrap();
+                },
+                200,
+            ),
+            Duration::from_micros(50),
+        ),
     ];
     let mut bad = false;
     for (name, got, budget) in checks {

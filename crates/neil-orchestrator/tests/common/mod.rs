@@ -38,12 +38,31 @@ pub struct H {
 }
 
 pub fn cfg() -> Config {
-    load_str(include_str!("../../../../examples/neil.toml")).unwrap()
+    // The tests' remote bridge is a mock named "slack" (the bridge trait is generic).
+    load_str(
+        &include_str!("../../../../examples/neil.toml")
+            .replace("notify = [\"os\"]", "notify = [\"slack\", \"os\"]"),
+    )
+    .unwrap()
 }
 
 pub fn harness(cfg: Config, script: Vec<Vec<u8>>) -> H {
-    let db = Db::open_in_memory().unwrap();
     let fake = FakeBackend::new(script);
+    harness_with(cfg, fake.clone(), Arc::new(fake))
+}
+
+/// Like [`harness`] but sessions run on `backend` (e.g. a real PTY backend); `fake` is unused.
+#[allow(dead_code)]
+pub fn harness_backend(cfg: Config, backend: Arc<dyn neil_backend::SessionBackend>) -> H {
+    harness_with(cfg, FakeBackend::new(vec![]), backend)
+}
+
+fn harness_with(
+    cfg: Config,
+    fake: FakeBackend,
+    backend: Arc<dyn neil_backend::SessionBackend>,
+) -> H {
+    let db = Db::open_in_memory().unwrap();
     let clock = Arc::new(TestClock::new(1_000_000));
     let bridge = MockBridge::new("slack");
     let os = MockBridge::local("os");
@@ -55,7 +74,7 @@ pub fn harness(cfg: Config, script: Vec<Vec<u8>>) -> H {
         cfg: Arc::new(cfg),
         db: db.clone(),
         bus: EventBus::new(64),
-        backend: Arc::new(fake.clone()),
+        backend,
         rules,
         gate,
         bridges: vec![Arc::new(bridge.clone()), Arc::new(os.clone())],

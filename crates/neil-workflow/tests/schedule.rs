@@ -1218,3 +1218,108 @@ async fn scheduler_skips_a_slot_while_a_run_is_live() {
     assert_eq!(rs[0].id, "live");
     assert_eq!(r.h.sched_state("ticker").unwrap().next_due, Some(14400));
 }
+
+#[test]
+fn history_step_output_is_the_tail_of_one_step() {
+    use neil_workflow::history::{LogRow, NewRun};
+    let h = hist();
+    h.start(&NewRun {
+        id: "r1",
+        workflow: "w",
+        sha256: "x",
+        trigger: "palette",
+        dedupe: None,
+        inputs: &serde_json::json!({}),
+        dry_run: false,
+        now: 10,
+    })
+    .unwrap();
+    for i in 0..10 {
+        let step = if i % 2 == 0 { "a" } else { "b" };
+        h.log(
+            "r1",
+            &LogRow {
+                seq: i,
+                ts: 10 + i,
+                step: Some(step.into()),
+                line: format!("line {i}"),
+            },
+        )
+        .unwrap();
+    }
+    let (lines, total) = h.step_output("r1", "a", 3).unwrap();
+    assert_eq!(
+        (lines, total),
+        (["line 4", "line 6", "line 8"].map(String::from).to_vec(), 5)
+    );
+    let (lines, total) = h.step_output("r1", "b", 100).unwrap();
+    assert_eq!((lines.len(), total), (5, 5));
+    assert_eq!(h.step_output("r1", "none", 5).unwrap(), (vec![], 0));
+    assert_eq!(h.step_output("other", "a", 5).unwrap(), (vec![], 0));
+}
+
+#[test]
+fn schedule_rule_names_the_cron_or_the_interval() {
+    use neil_workflow::def::Workflow;
+    let rule = |s: &str| {
+        let w = Workflow::parse(&format!(
+            "name = \"w\"\n[[step]]\nid = \"a\"\nkind = \"log\"\n{s}"
+        ))
+        .unwrap();
+        Spec::rule(w.schedule.as_ref().unwrap())
+    };
+    assert_eq!(
+        rule("[schedule]\ncron = \"30 2 * * *\"\ntimezone = \"UTC\"\nprofile = \"p\"\n"),
+        "cron 30 2 * * * UTC"
+    );
+    assert_eq!(
+        rule("[schedule]\nevery = \"6h\"\nprofile = \"p\"\n"),
+        "every 6h"
+    );
+}
+
+// ---------------------------------------------------------------- host (multi-machine)
+
+fn cloud_wf(sched: &str) -> String {
+    format!(
+        "name = \"w\"\n{sched}\n[[step]]\nid = \"a\"\nkind = \"claude\"\nprompt = \"x\"\nwhere = \"cloud\"\n"
+    )
+}
+
+#[test]
+fn scheduled_cloud_step_without_host_warns_never_errors() {
+    for host in ["", "host = \" \"\n"] {
+        let src = cloud_wf(&format!("{GOOD}{host}"));
+        assert!(check(&src).is_empty(), "no hard error");
+        let wf = Workflow::parse(&src).unwrap();
+        assert!(Spec::compile(wf.schedule.as_ref().unwrap()).is_ok());
+        assert!(has(&neil_workflow::warnings(&wf), "host"));
+    }
+    let wf = Workflow::parse(&cloud_wf(&format!("{GOOD}host = \"laptop\"\n"))).unwrap();
+    assert!(check(&cloud_wf(&format!("{GOOD}host = \"laptop\"\n"))).is_empty());
+    assert!(neil_workflow::warnings(&wf).is_empty());
+    // Local-only or unscheduled: no warning.
+    assert!(neil_workflow::warnings(&Workflow::parse(&wf_src("", GOOD)).unwrap()).is_empty());
+    assert!(neil_workflow::warnings(&Workflow::parse(&cloud_wf("")).unwrap()).is_empty());
+}
+
+#[test]
+fn host_delay_is_deterministic_per_host_within_90s() {
+    let a = spec("every = \"1h\"\nhost = \"laptop\"");
+    let b = spec("every = \"1h\"\nhost = \"desktop\"");
+    let none = spec("every = \"1h\"");
+    let mut diff = 0;
+    for k in 1..=40i64 {
+        let slot = k * 3600;
+        let (fa, fb) = (a.fire_at("w", slot), b.fire_at("w", slot));
+        assert_eq!(fa, a.fire_at("w", slot));
+        assert!((slot..slot + 90).contains(&fa), "{fa}");
+        assert_eq!(fa - slot, a.fire_at("other", slot) - slot, "per host only");
+        diff += (fa != fb) as i32;
+        assert_eq!(none.fire_at("w", slot), slot, "no host, no delay");
+    }
+    assert!(diff > 0, "hosts must differ");
+    // Adds to jitter, stays deterministic.
+    let j = spec("every = \"1h\"\nhost = \"laptop\"\njitter = \"5m\"");
+    assert_eq!(j.fire_at("w", 3600), j.fire_at("w", 3600));
+}

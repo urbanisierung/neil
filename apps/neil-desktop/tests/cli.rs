@@ -67,6 +67,7 @@ fn explain_prints_trace() {
         profile: "default".into(),
         location: "cloud".into(),
         work_dir: None,
+        agent: "claude".into(),
     })
     .unwrap();
     db.append_event(
@@ -96,9 +97,10 @@ fn spawn_creates_row() {
     use std::os::unix::fs::PermissionsExt;
     let d = tempfile::tempdir().unwrap();
     let bin = d.path().join("fake-claude");
-    std::fs::write(&bin, "#!/bin/sh\nread x\nexit 0\n").unwrap();
+    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let cfg = write_cfg(d.path(), bin.to_str().unwrap());
+    std::fs::create_dir(d.path().join(".git")).unwrap();
     neil()
         .args([
             "--config",
@@ -108,7 +110,11 @@ fn spawn_creates_row() {
             "acme/api",
             "--task",
             "hi",
+            // a cloud session starts in the repository's checkout (here: inside HOME)
+            "--dir",
+            d.path().to_str().unwrap(),
         ])
+        .env("HOME", d.path())
         .timeout(std::time::Duration::from_secs(30))
         .assert()
         .success();
@@ -121,6 +127,60 @@ fn spawn_creates_row() {
         .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].repo.as_deref(), Some("acme/api"));
+}
+
+/// `neil spawn` hosts the session's terminal itself (there is no daemon): it prints the id,
+/// stays while the agent runs (a real claude never exits by itself), and ends on Ctrl-C.
+#[test]
+fn spawn_hosts_a_live_session_until_ctrl_c() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let bin = d.path().join("fake-claude");
+    std::fs::write(&bin, "#!/bin/sh\nsleep 60\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cfg = write_cfg(d.path(), bin.to_str().unwrap());
+    std::fs::create_dir(d.path().join(".git")).unwrap();
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("neil"))
+        .args([
+            "--config",
+            cfg.to_str().unwrap(),
+            "spawn",
+            "--repo",
+            "acme/api",
+        ])
+        .args(["--task", "hi", "--dir", d.path().to_str().unwrap()])
+        .env("HOME", d.path())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(!line.trim().is_empty(), "prints the session id");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "still hosting the session"
+    );
+    let st = std::process::Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let code = loop {
+        if let Some(c) = child.try_wait().unwrap() {
+            break c;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "did not stop on Ctrl-C"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert!(code.success(), "{code:?}");
 }
 
 #[test]
@@ -204,4 +264,21 @@ fn plugin_install_needs_explicit_grant_then_lists() {
     assert_eq!(v[0]["enabled"], true);
     assert_eq!(v[0]["granted"], serde_json::json!(["notify"]));
     assert!(run(&["remove", "p"]).status.success());
+}
+
+#[test]
+fn version_includes_build_id() {
+    let out = neil().arg("--version").output().unwrap();
+    let s = String::from_utf8(out.stdout).unwrap();
+    let re = format!("neil {} (", env!("CARGO_PKG_VERSION"));
+    assert!(s.starts_with(&re), "{s}");
+    let id = s.trim().trim_end_matches(')').rsplit('(').next().unwrap();
+    assert!(
+        id == "unknown"
+            || id
+                .trim_end_matches("-dirty")
+                .chars()
+                .all(|c| c.is_ascii_hexdigit()),
+        "{s}"
+    );
 }

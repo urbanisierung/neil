@@ -20,6 +20,7 @@ neil-rules.workspace = true
 neil-board.workspace = true
 neil-runner.workspace = true
 neil-github.workspace = true
+neil-subscribe.workspace = true
 neil-bridge.workspace = true
 neil-orchestrator.workspace = true
 neil-ui.workspace = true
@@ -30,7 +31,11 @@ neil-workflow.workspace = true
 toml.workspace = true
 neil-tools.workspace = true
 neil-anu.workspace = true
+# The terminal UI (feature `tui`).
+neil-tui = { workspace = true, optional = true }
 zeroize.workspace = true
+# No-echo prompt for `neil connect` tokens on a terminal.
+rpassword = "7"
 # OS RNG for the web surface token and the demo dir name (already in the lockfile).
 getrandom = "0.4.3"
 anyhow = "1"
@@ -42,26 +47,39 @@ thiserror.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "net"] }
 tokio-util.workspace = true
+notify.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
-axum = { version = "0.8", optional = true }
+# Only what web.rs uses (no form/query/matched-path/original-uri extractors, no tower-log).
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "tracing"], optional = true }
 keyring = { workspace = true, optional = true }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process", "stdio"] }
+
 [features]
-default = ["web", "os-notify", "plugins"]
+default = ["tui", "web", "os-notify", "plugins"]
 os-notify = ["neil-bridge/os-notify"]
 web = ["dep:axum"]
-gui = ["neil-ui/gui"]
+## The terminal UI: `neil` in a terminal runs it in the foreground (docs/design/tui/03-plan.md).
+tui = ["dep:neil-tui", "app-handle"]
+## Internal: the code that builds `neil_ui::handle::AppHandle` (any front end).
+app-handle = []
 ghostty = ["neil-vt/ghostty"]
 keychain = ["neil-runner/keychain", "dep:keyring"]
 ## WebAssembly plugins (wasmtime). Off: `neil plugin` still manages the registry, nothing runs.
 plugins = ["neil-plugin/runtime"]
-full = ["web", "os-notify", "gui", "ghostty", "keychain", "plugins"]
+## Also compile `.wasm` at run time (cranelift, several MB). Off by default (decision D4):
+## `neil plugin install` then needs a precompiled component from `neil-plugin-compile`.
+plugin-compile = ["plugins", "neil-plugin/compile"]
+full = ["web", "os-notify", "tui", "ghostty", "keychain", "plugins"]
 
 [dev-dependencies]
 neil-anu.workspace = true
 assert_cmd = "2"
 tempfile.workspace = true
+portable-pty.workspace = true
 neil-core.workspace = true
 serde_json.workspace = true
 tower = { version = "0.5", features = ["util"] }
+tokio = { workspace = true, features = ["test-util"] }

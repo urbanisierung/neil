@@ -86,3 +86,9 @@ WantedBy=timers.target
 3. The backup is verified first (`PRAGMA integrity_check` must be `ok`, schema version must not be newer than this binary); a bad file is rejected and the current db is left untouched.
 4. The current db (and its `-wal`/`-shm`) is moved aside to `neil.db.pre-restore-<UTC timestamp>` next to it, and its path is printed. Neil never deletes it; remove it yourself once satisfied.
 5. Start Neil. Re-enter secrets with `neil secret set` if this is a new machine.
+
+## A damaged database
+
+If `neil.db` is damaged or not a database when the app starts, Neil moves it (and its `-wal`/`-shm`) to `neil.db.corrupt-<UTC timestamp>` next to it, opens an empty one and runs in safe mode for that run: the window and stderr name the moved file, and new sessions are off. Neil never deletes the moved file. Quit and `neil restore <backup>` to get your sessions back, or restart to go on with the empty database. CLI commands never move the file; they fail with the SQLite error.
+
+While it runs, a write the disk refuses (locked by another process, read-only, disk full, I/O error) is counted and raised once per reason as a `storage.degraded` event (bus and log; it cannot be stored).

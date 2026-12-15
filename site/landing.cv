@@ -1,6 +1,6 @@
 # Neil landing page. Rendered by cascivo-html (site/src/lib.rs) into site/web/pages/index.html.
 # Standalone preview: cascivo-html render site/landing.cv --assets docs -o /tmp/landing.html
-# A `section "Name"` gets the anchor id `#name`. Screenshot paths are relative to docs/.
+# A `section "Name"` gets the anchor id `#name`.
 @title "Neil: one fleet for your Claude Code sessions"
 section "Overview" gap=6
   row gap=2 wrap
@@ -9,21 +9,145 @@ section "Overview" gap=6
     badge "2 working" variant=success
     badge "7 sessions" variant=outline
   h1 "Run a fleet of Claude Code sessions. Look up only when one needs you."
-  p size=lg muted "Neil runs Claude Code sessions in the cloud and on your machine side by side, in one fleet. Each session gets a light and a live terminal. Everything that waits for your answer lands in one keyboard-first queue. Pure Rust."
+  p size=lg muted "Neil runs in your terminal. It supervises Claude Code sessions in the cloud and on your machine side by side, in one fleet. Projects hold activities, each with a status glyph and a live terminal pane. Everything that waits for your answer lands in one keyboard-first queue. Pure Rust."
   tabs
     section "Linux / macOS"
-      code-snippet "curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh" language=bash showCopyButton
+      code-snippet "curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh" language=bash showCopyButton
     section "Windows"
-      code-snippet "irm https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1 | iex" showCopyButton
+      code-snippet "irm https://github.com/urbanisierung/neil/releases/latest/download/install.ps1 | iex" showCopyButton
   row gap=3 wrap align=center
     button "Get started" href=/docs/getting-started/
     button "Source on GitHub" variant=secondary href=https://github.com/urbanisierung/neil
     text as=span size=sm muted "then try neil demo: scripted sessions, no account needed"
-  image "screenshots/02-fleet.png" "Neil in the dark theme: the fleet tree on the left with traffic lights and cloud and local badges, a session terminal with a numbered decision card in the centre, and the inspector with pull-request state on the right." removeWrapper
-  image "screenshots/38-light.png" "Neil in the light theme: fleet tree, session terminal with a decision card, and inspector." removeWrapper
+
+section "Lanes" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Lanes"
+    h2 "Projects, activities, details."
+  p size=lg muted "The main screen is three lanes side by side. Pick a project, see what belongs to it, read or drive the selected activity. Nothing is listed until you file it, so the screen shows only your work."
+  columns 2 gap=8
+    col gap=3
+      h3 "Three lanes, one set of keys"
+      p "Projects, then Activities, then Details. Tab moves between lanes, h and l fold, z zooms one, and the footer lists the keys that work right now. The same key means the same thing in every lane. Sub-projects nest as far as you need."
+    row gap=2 wrap align=center
+      kbd "Tab"
+      text as=span size=sm muted "next lane"
+  columns 2 gap=8
+    col gap=3
+      h3 "Status at a glance"
+      p "Every activity row has a status column. A row that needs you starts with ! and sorts first. Glyphs carry the meaning, so it survives colour-blindness and NO_COLOR. A merged PR is purple, and no two states share a glyph."
+    row gap=2 wrap align=center
+      kbd "g"
+      text as=span size=sm muted "next row that needs you, all projects"
+
+section "Activities" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Activities"
+    h2 "Eight kinds. Two keys to add any of them."
+  p size=lg muted "Press a, then a letter. Sessions run through the real orchestrator; the rest are watched read-only."
+  columns 2 gap=8
+    col gap=3
+      h3 "Sessions"
+      p "Local sessions (Claude Code or opencode), cloud sessions, and quick sessions from a profile. A session lists its branches and each branch its PRs."
+    row gap=2 wrap align=center
+      kbd "a"
+      kbd "l"
+      text as=span size=sm muted "local · a o opencode · a c cloud · a q quick"
+  columns 2 gap=8
+    col gap=3
+      h3 "Watches and terminals"
+      p "Watch a pull request, watch a command that runs every 60 seconds and keeps its log, or open a terminal with a shell of its own whose history survives a restart. Subscribe to a repository and get told when PRs are ready."
+    row gap=2 wrap align=center
+      kbd "a"
+      kbd "p"
+      text as=span size=sm muted "PR · a w command · a t terminal · a s subscription"
+  columns 2 gap=8
+    col gap=3
+      h3 "Discovered sessions"
+      p "Sessions Neil finds on this machine or on claude.ai stay out of your way until you pick them: a k lists them, Space marks, Enter files them in the project."
+    row gap=2 wrap align=center
+      kbd "a"
+      kbd "k"
+      text as=span size=sm muted "pick discovered sessions"
+
+section "Find" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Find"
+    h2 "One search across every project."
+  p size=lg muted "Press / and type a few characters. Words match in any order. Neil jumps to the activity, branch or PR, even in a folded sub-project or another project, and Esc puts everything back."
+  columns 2 gap=8
+    col gap=3
+      h3 "Find, then jump"
+      p "Search titles, repositories, branches and PR numbers (#41 or 41). Enter unfolds what hides the row and selects it. A toggle widens the search to archived rows. The index is built off the UI thread and a key scans it in microseconds."
+    row gap=2 wrap align=center
+      kbd "/"
+      text as=span size=sm muted "find · Esc restores"
+  columns 2 gap=8
+    col gap=3
+      h3 "Everything that needs you"
+      p "Project rows show a count of the rows under them that need you, and the Projects title shows the total. g visits them all and wraps."
+    row gap=2 wrap align=center
+      kbd "g"
+      text as=span size=sm muted "next needs-you row"
+
+section "PRs" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Finish PRs"
+    h2 "See what blocks a PR, and when it is ready."
+  p size=lg muted "Neil reads each PR with read-only gh calls. Your own gh login is used; Neil never reads a token."
+  columns 2 gap=8
+    col gap=3
+      h3 "A legend you can read"
+      p "State, CI, review and merge each have their own glyph column. Details says it in words: Blocked by a failing check, or Ready to merge. O opens the failing check, o opens the PR."
+    row gap=2 wrap align=center
+      kbd "o"
+      text as=span size=sm muted "open the PR · O the failing check"
+  columns 2 gap=8
+    col gap=3
+      h3 "Subscriptions"
+      p "Subscribe to a repository and a label. Each PR that becomes ready (approved, checks green, mergeable) is filed as an activity and sends one OS notification. The first check is a baseline and stays silent."
+    row gap=2 wrap align=center
+      kbd "S"
+      text as=span size=sm muted "subscriptions"
+
+section "Sessions" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Sessions"
+    h2 "Start fast, hand over files, allow one call."
+  p size=lg muted ""
+  columns 2 gap=8
+    col gap=3
+      h3 "Profiles and quick sessions"
+      p "A profile is a Markdown file with your instructions and settings. Q starts a session from one in two keys, in a scratch folder. Neil gives the text to Claude with --append-system-prompt and never writes a CLAUDE.md into a repository."
+    row gap=2 wrap align=center
+      kbd "Q"
+      text as=span size=sm muted "quick session from a profile"
+  columns 2 gap=8
+    col gap=3
+      h3 "Attach files and images"
+      p "With a local session selected, @ stages a file and Ctrl+V an image from the clipboard. It reaches the session as one paste. Neil writes only under its own data folder."
+    row gap=2 wrap align=center
+      kbd "@"
+      text as=span size=sm muted "attach a file · Ctrl+V an image"
+  columns 2 gap=8
+    col gap=3
+      h3 "opencode next to Claude"
+      p "With more than one agent installed, a new session asks which to use. An opencode row has its own glyph and says so in Details. Allow rules, grants and context percent stay Claude-only."
+    row gap=2 wrap align=center
+      kbd "a"
+      kbd "o"
+      text as=span size=sm muted "new opencode session"
+  columns 2 gap=8
+    col gap=3
+      h3 "Grants: allow one call, for a while"
+      p "On a session that waits for an MCP tool prompt, G allows exactly that call. At least one argument is pinned, the default is 60 minutes, the cap is 8 hours, and your own deny rules still win. It ends with the session, is never available from the web surface, and every use is an event."
+    row gap=2 wrap align=center
+      kbd "G"
+      text as=span size=sm muted "grant · d revoke"
+
 
 section "Lights" gap=4
-  h2 "Seven lights, one meaning each"
+  h2 "Seven states, one meaning each (the classic Stage)"
   row gap=6 wrap
     row gap=2 align=center
       svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='4.5' fill='var(--red)'/></svg>"
@@ -64,20 +188,16 @@ section "Features" gap=10
       h3 "An inbox for decisions"
       p "Every prompt a session is blocked on lands in one queue, longest waiting first, with the question, the terminal context around it and the keys that answer it. Answer one and Neil moves to the next."
       row gap=2 wrap align=center
-        kbd "g"
-        text as=span size=sm muted "next that needs you"
-        kbd "Shift+I"
-        text as=span size=sm muted "inbox"
-        kbd "s"
-        text as=span size=sm muted "skip"
-        kbd "z"
+        kbd "Down"
+        text as=span size=sm muted "next that waits"
+        kbd "Alt+G"
+        text as=span size=sm muted "queue"
+        kbd "Shift+Down"
         text as=span size=sm muted "snooze"
-    image "screenshots/41-inbox.png" "The inbox overlay listing two waiting sessions; the first shows its question, answer keys and the terminal lines that led to it." removeWrapper
   columns 2 gap=8
-    image "screenshots/70-spawn-where.png" "The new-session wizard asking where the session runs, cloud or local, under the active profile." removeWrapper
     col gap=3
       h3 "Cloud or local, one fleet"
-      p "Start a session from the wizard, the palette or the CLI, and pick where it runs. A cloud session works in a claude.ai environment. A local session runs claude in a folder you allow and can use the CLIs on this machine. Both share one watchdog, one guard and one queue. Past max_concurrent_sessions, new sessions wait in line."
+      p "Start a session with Ctrl+K, the menu or the CLI, and pick where it runs. A cloud session works in a claude.ai environment. A local session runs claude in a folder you allow and can use the CLIs on this machine. Both share one watchdog, one guard and one queue. Past max_concurrent_sessions, new sessions wait in line."
       row gap=2 wrap align=center
         kbd "Ctrl+K"
         text as=span size=sm muted "new session"
@@ -90,12 +210,10 @@ section "Features" gap=10
       row gap=2 wrap align=center
         kbd "w"
         text as=span size=sm muted "why this state"
-    image "screenshots/20-why.png" "The why overlay: a session timeline and the rule trace that produced its current state." removeWrapper
   columns 2 gap=8
-    image "screenshots/05-working-pr-problem.png" "A working session whose pull-request card carries a checks-failed tag in the inspector." removeWrapper
     col gap=3
       h3 "Pull requests in view"
-      p "The inspector follows each session's PR through the review flow you configured: draft, open, review, approved, merged. Failed checks turn the light, not just a badge."
+      p "Neil follows each session's PR through the review flow you configured: draft, open, review, approved, merged. Failed checks turn the light, not just a badge."
       row gap=2 wrap align=center
         kbd "o"
         text as=span size=sm muted "open the PR"
@@ -104,24 +222,62 @@ section "Features" gap=10
       h3 "Workflows on a schedule"
       p "A workflow is a TOML file with inputs, triggers and ordered steps. A step can start a session, cloud or local, wait on a PR, answer a prompt or run a program. Schedules take cron or an interval in a time zone you name. The scheduler is built in, and runs survive a restart."
       row gap=2 wrap align=center
-        text as=span size=sm muted "neil wf run · neil wf schedule ls · Ctrl+P: Schedule"
-    image "screenshots/73-palette-schedules.png" "The command palette filtered to schedules: run now, enable and disable, each with its next run time." removeWrapper
+        text as=span size=sm muted "neil wf run · neil wf schedule ls · Alt+O: Workflows"
   columns 2 gap=8
-    image "screenshots/77-anu-preview.png" "The anu post preview: identity, headline, url, topics and a confirm code; Enter posts, Esc edits." removeWrapper
     col gap=3
       h3 "Post to anu.network"
       p "Publish signed signals, such as a release or an incident, and intents to anu.network. Each profile has its own identities. Keys stay in the OS keychain. A post shows a preview and goes out only after you confirm it. Sessions can get the anu MCP server, read-only by default."
   columns 3 gap=6
     col gap=3
-      image "screenshots/16-palette.png" "The command palette listing actions and sessions." removeWrapper
-      p size=sm muted "Command palette. Every action and session by name. Ctrl+P"
+      p size=sm muted "The menu. Every action, session and pull request by name. , or Ctrl+P"
     col gap=3
-      image "screenshots/31-marks.png" "Several fleet rows marked for a bulk action." removeWrapper
       p size=sm muted "Housekeeping. Pin, mute, snooze, note, bulk marks, archive with undo."
     col gap=3
-      image "screenshots/36-scrollback.png" "A session terminal scrolled back into its history." removeWrapper
-      p size=sm muted "Read the terminal. Scrollback, history search, copy."
-  data-list orientation=vertical Profiles.,Several Claude logins in one window. Each has its own environments\, repos and folders. | CLI tools.,Register gh\, kubectl or your scripts once. Sessions call them through MCP\, only with the arguments you allow. | Slack threads.,Follow threads where Claude is mentioned\, see new replies as unread\, post a follow-up. | Narro checks.,Take a screenshot or run a smoke UI test against the app a session builds. Off by default. | Plugins.,Sandboxed WebAssembly components add palette commands\, rules and notices. They never write to a session. | Notifications and web view.,OS notifications when something needs you. An optional web view on 127.0.0.1 with named queues.
+      p size=sm muted "Type in the terminal. Alt+Enter gives it the keys, Ctrl+g then Esc takes them back."
+  data-list orientation=vertical Profiles.,Several Claude logins in one terminal. Each has its own environments\, repos and folders. | CLI tools.,Register gh\, kubectl or your scripts once. Sessions call them through MCP\, only with the arguments you allow. | Slack threads.,Follow threads where Claude is mentioned\, see new replies as unread\, post a follow-up. | Narro checks.,Take a screenshot or run a smoke UI test against the app a session builds. Off by default. | Plugins.,Sandboxed WebAssembly components add palette commands\, rules and notices. They never write to a session. | Notifications and web view.,OS notifications when something needs you. An optional web view on 127.0.0.1 with named queues.
+
+section "Hub" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Hub"
+    h2 "Eight lenses, one screen."
+  p size=lg muted "Queue, Sessions, PRs, Workflows, Feed, Ledger, Diary and Settings are full-screen lists. Keys 1 to 8 (or Alt+G, Alt+S and so on) switch from anywhere, and each lens keeps its place."
+  columns 2 gap=8
+    col gap=3
+      h3 "PRs and Feed"
+      p "PRs groups every pull request in your repos by what it needs: needs me, waiting, mine not from Neil, review requested. Feed lists the events of your subscriptions with unread state. f starts a session on a pull request."
+      row gap=2 wrap align=center
+        kbd "Alt+R"
+        text as=span size=sm muted "PRs"
+        kbd "Alt+F"
+        text as=span size=sm muted "Feed"
+        kbd "f"
+        text as=span size=sm muted "start a session on a PR"
+  columns 2 gap=8
+    col gap=3
+      h3 "A ledger of tokens and cost"
+      p "Tokens, cache and an API-equivalent cost estimate per session, sub-agents included, by day, session or model. Read from local session transcripts: nothing is sent anywhere. See cost per merged PR and how much work ended without one."
+      row gap=2 wrap align=center
+        kbd "Alt+L"
+        text as=span size=sm muted "Ledger"
+        kbd "["
+        kbd "]"
+        text as=span size=sm muted "earlier, later"
+  columns 2 gap=8
+    col gap=3
+      h3 "A diary that writes itself"
+      p "Every session lands in a timeline by week and day, with its topic, repo, duration, PR and a one-line summary. Group by area and topic, add a learning, or open the CLAUDE.md and memory files of a repo. Summaries come from a separate, opt-in summariser."
+      row gap=2 wrap align=center
+        kbd "Alt+D"
+        text as=span size=sm muted "Diary"
+        kbd ","
+        text as=span size=sm muted "menu: add a learning, memory files"
+  columns 2 gap=8
+    col gap=3
+      h3 "Every setting in one lens"
+      p "Profiles, environments, repositories, subscriptions, notifications, keys and integrations are in one Settings lens. Each entry says whether it is valid and whether a change applies now or after a restart. The menu's edit config with Claude changes the file for you; you keep or discard the change."
+      row gap=2 wrap align=center
+        kbd "Ctrl+,"
+        text as=span size=sm muted "Settings"
 
 section "Safety" gap=6
   col gap=2
@@ -131,23 +287,18 @@ section "Safety" gap=6
   columns 2 gap=8
     data-list orientation=vertical Fresh guard on every answer.,A key is sent only to a prompt that is pending on the live screen\, checked against session\, process\, state and screen generation no older than 30 seconds. Otherwise nothing is sent\, and a toast says why. | Writes only through compiled shapes.,GitHub writes are a closed set of gh commands\, verified after the fact. No string is ever executed. | Never force.,No --force\, no branch deletion\, no direct merge\, no tags\, no releases. There is no shape for them. | Fail closed.,A guard\, gate or verification error denies the action. Uncertain writes are never retried automatically. | Secrets stay out.,Read from stdin or the OS keychain only; rejected in config files; redacted from events\, logs and bridge text. | Workflows need trust.,A repository workflow runs only after neil wf trust pins its sha256. Any edit revokes the trust. A schedule never widens what a workflow may do. | Local sessions stay inside their folders.,The directory must be inside the profile's work_dirs. Neil never skips Claude's permission prompts. | Loopback only.,The optional web surface binds 127.0.0.1. There is no bind-address setting.
     col gap=3
-      image "screenshots/04-refused-toast.png" "A warning toast in Neil stating that nothing was sent because the session has no terminal attached here." removeWrapper
       p size=sm muted "A refusal is stated in words. Nothing fails silently."
   link "/docs/security/" "Read the security model"
 
 section "Keyboard" gap=6
   col gap=2
-    text size=sm weight=semibold muted "Keyboard first, pointer complete"
+    text size=sm weight=semibold muted "Keyboard first, mouse where available"
     h2 "Every action has a key. Every key is on screen."
-  p size=lg muted "The footer shows what works right now, ? opens searchable help, and everything is also clickable."
+  p size=lg muted "The action row shows what works right now, . lists the keys of the object in front of you, ? opens help, and the mouse works where your terminal reports it."
   auto-grid min=15rem gap=3
     row gap=2 align=center wrap
-      kbd "j"
-      kbd "k"
-      text as=span muted "move through the fleet"
-    row gap=2 align=center wrap
-      kbd "g"
-      text as=span muted "next session that needs you"
+      kbd "Down"
+      text as=span muted "next item that needs you"
     row gap=2 align=center wrap
       kbd "y"
       kbd "n"
@@ -158,31 +309,36 @@ section "Keyboard" gap=6
       kbd "i"
       text as=span muted "send a line to the session"
     row gap=2 align=center wrap
-      kbd "Shift+I"
-      text as=span muted "inbox, longest waiting first"
+      kbd "Alt+G"
+      text as=span muted "queue, longest waiting first"
     row gap=2 align=center wrap
       kbd "Ctrl+K"
       text as=span muted "new session"
     row gap=2 align=center wrap
+      kbd ","
       kbd "Ctrl+P"
-      text as=span muted "command palette"
+      text as=span muted "menu: every action by name"
     row gap=2 align=center wrap
       kbd "/"
       kbd "u"
       text as=span muted "filter, unread only"
     row gap=2 align=center wrap
-      kbd "p"
-      kbd "m"
-      kbd "z"
-      kbd "e"
-      text as=span muted "pin, mute, snooze, note"
+      kbd "."
+      text as=span muted "keys of this object: pin, mute, snooze, note"
     row gap=2 align=center wrap
-      kbd "a"
+      kbd "x"
       kbd "Ctrl+Z"
       text as=span muted "archive, undo"
     row gap=2 align=center wrap
       kbd "w"
       text as=span muted "why is it in this state"
+    row gap=2 align=center wrap
+      kbd "1–8"
+      kbd "Tab"
+      text as=span muted "switch lens, next pane"
+    row gap=2 align=center wrap
+      kbd "Ctrl+,"
+      text as=span muted "settings"
     row gap=2 align=center wrap
       kbd "Ctrl+T"
       text as=span muted "light or dark theme"
@@ -194,10 +350,10 @@ section "Install" gap=6
     h2 "One command."
   tabs
     section "Linux / macOS"
-      code-snippet "curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh" language=bash showCopyButton
+      code-snippet "curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh" language=bash showCopyButton
     section "Windows (PowerShell)"
-      code-snippet "irm https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1 | iex" showCopyButton
-  data-list orientation=vertical Binaries.,Every release is on GitHub Releases. The install commands work from the first release on. Run one again\, or neil update\, to update. | From source.,cargo build --workspace builds the headless host; add --features gui to neil-desktop for the desktop app. | Try it first.,neil demo runs scripted in-memory sessions through the real orchestrator in a throwaway directory.
+      code-snippet "irm https://github.com/urbanisierung/neil/releases/latest/download/install.ps1 | iex" showCopyButton
+  data-list orientation=vertical Binaries.,Every release is on GitHub Releases. The install commands work from the first release on. Run one again\, or neil update\, to update. | From source.,cargo build --workspace builds the terminal UI; no GPU or window system is needed. | Try it first.,neil demo runs scripted in-memory sessions through the real orchestrator in a throwaway directory.
   row gap=3 wrap align=center
     button "Install and update guide" href=/docs/install/
     button "Getting started" variant=secondary href=/docs/getting-started/

@@ -1,0 +1,5 @@
+{"rate_limits_available":true,"subscription_type":"max","rate_limits":{
+"five_hour":{"utilization":62.0,"resets_at":"2030-01-01T05:00:00Z"},
+"seven_day":{"utilization":31,"resets_at":1893657600},
+"seven_day_opus":{"used_percentage":12.5,"resets_at":1893657600},
+"seven_day_sonnet":null,"spend":null,"unknown_window":{"utilization":1}}}

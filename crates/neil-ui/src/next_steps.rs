@@ -112,6 +112,7 @@ pub fn prefilled_wizard(
     run.step = (0..w.steps.len())
         .find(|i| !run.answers.contains_key(&w.steps[*i].ask))
         .unwrap_or(w.steps.len().saturating_sub(1));
+    run.skip_hidden(w, cfg);
     Some(run)
 }
 

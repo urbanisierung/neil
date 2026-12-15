@@ -8,10 +8,13 @@ const PROMPT: &[u8] = b"Do you want to proceed? (y/n) ";
 fn two_profiles() -> Config {
     let src = format!(
         "{}\n{}",
-        include_str!("../../../examples/neil.toml").replace(
-            "default_environment = \"default\"",
-            "default_environment = \"default\"\ndefault_profile = \"work\""
-        ),
+        include_str!("../../../examples/neil.toml")
+            .replace(
+                "default_environment = \"default\"",
+                "default_environment = \"default\"\ndefault_profile = \"work\""
+            )
+            // The mock remote bridge is named "slack" (the bridge trait is generic).
+            .replace("notify = [\"os\"]", "notify = [\"slack\", \"os\"]"),
         r#"
 [[environments]]
 id = "oss"
@@ -56,7 +59,7 @@ async fn each_session_runs_with_its_own_profile_env() {
     assert!(get(&ws.profile_env, "HOME").is_empty());
     assert_eq!(ws.cwd.as_deref(), Some(std::path::Path::new("/srv/acme")));
     assert_eq!(ws.cloud_env_id, "env_xxx");
-    assert_eq!(ws.claude_bin, "claude");
+    assert_eq!(ws.agent_bin, "claude");
     assert_eq!(ps.profile, "personal");
     assert_eq!(
         get(&ps.profile_env, "CLAUDE_CONFIG_DIR"),
@@ -64,7 +67,7 @@ async fn each_session_runs_with_its_own_profile_env() {
     );
     assert_eq!(get(&ps.profile_env, "HOME"), vec!["/home/personal"]);
     assert_eq!(ps.cloud_env_id, "env_oss");
-    assert_eq!(ps.claude_bin, "/opt/claude-personal");
+    assert_eq!(ps.agent_bin, "/opt/claude-personal");
     assert_eq!(h.db.get_session(&w).unwrap().profile, "work");
     assert_eq!(h.db.get_session(&p).unwrap().profile, "personal");
 }
@@ -133,7 +136,10 @@ async fn profile_allowlists_refuse_other_envs_and_repos() {
     assert_eq!(h.fake.spawned().len(), n, "nothing spawned on refusal");
     assert!(h.o.set_active_profile("nope").is_err());
     assert_eq!(h.o.active_profile(), "work");
-    // explicit profile wins over the active one
+    // explicit profile wins over the active one (a cloud repo session needs a checkout)
+    h.o.set_checkout_finder(std::sync::Arc::new(|_, _, home| {
+        home.map(std::path::Path::to_path_buf)
+    }));
     let id =
         h.o.spawn(SpawnRequest {
             profile: Some("personal".into()),
@@ -165,6 +171,8 @@ async fn cloud_session_id_read_from_screen_once() {
         vec![b"Session started: https://claude.ai/code/session_01AbCdEfGh\r\n".to_vec()],
     );
     let id = h.o.spawn(req("a")).await.unwrap();
+    // at the end of a line it may still be printing: kept after two identical reads
+    h.o.tick().await;
     h.o.tick().await;
     assert_eq!(
         h.db.get_session(&id).unwrap().cloud_session_id.as_deref(),
@@ -196,8 +204,55 @@ async fn claude_ai_id_in_the_task_prompt_is_not_captured() {
             .await
             .unwrap();
     h.o.tick().await;
+    h.o.tick().await;
     assert_eq!(
         h.db.get_session(&id).unwrap().cloud_session_id.as_deref(),
         Some("session_bbbbbbbb")
+    );
+}
+
+#[tokio::test]
+async fn claude_ai_id_followed_by_text_is_read_at_once() {
+    let h = harness(
+        cfg(),
+        vec![b"Session https://claude.ai/code/session_01AbCdEfGh (open)\r\n".to_vec()],
+    );
+    let id = h.o.spawn(req("a")).await.unwrap();
+    h.o.tick().await;
+    assert_eq!(
+        h.db.get_session(&id).unwrap().cloud_session_id.as_deref(),
+        Some("session_01AbCdEfGh")
+    );
+}
+
+#[tokio::test]
+async fn claude_ai_id_cut_at_the_right_margin_is_not_kept() {
+    // claude wraps lines itself: the id fills the row to the last column and goes on below
+    let line = format!(
+        "{}https://claude.ai/code/session_01AbCdEf",
+        " ".repeat(120 - "https://claude.ai/code/session_01AbCdEf".len())
+    );
+    assert_eq!(line.len(), 120);
+    let h = harness(cfg(), vec![format!("{line}\r\nGh12\r\n").into_bytes()]);
+    let id = h.o.spawn(req("a")).await.unwrap();
+    for _ in 0..3 {
+        h.o.tick().await;
+    }
+    assert_eq!(h.db.get_session(&id).unwrap().cloud_session_id, None);
+}
+
+#[tokio::test]
+async fn claude_ai_id_with_a_dash_is_kept_whole() {
+    // claude's ids may hold `-`: the whole id is kept, never the prefix before the `-`
+    let h = harness(
+        cfg(),
+        vec![b"Session https://claude.ai/code/session_01AbCdEfGh-xyz (open)\r\n".to_vec()],
+    );
+    let id = h.o.spawn(req("a")).await.unwrap();
+    h.o.tick().await;
+    h.o.tick().await;
+    assert_eq!(
+        h.db.get_session(&id).unwrap().cloud_session_id.as_deref(),
+        Some("session_01AbCdEfGh-xyz")
     );
 }

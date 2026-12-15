@@ -56,15 +56,35 @@ fn asset_selection() {
         "neil-0.3.0-aarch64-unknown-linux-gnu.tar.gz",
         "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz",
         "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz.sha256",
+        "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz.minisig",
     ]);
-    let (a, s) = select_asset(&r, t).unwrap();
-    assert_eq!(a.name, "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz");
-    assert_eq!(s.name, "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz.sha256");
+    let s = select_asset(&r, t).unwrap();
+    assert_eq!(s.archive.name, "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz");
+    assert_eq!(
+        s.sha256.name,
+        "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz.sha256"
+    );
+    assert_eq!(
+        s.signature.name,
+        "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz.minisig"
+    );
     // Missing checksum => refuse.
-    let r = release(&["neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz"]);
+    let r = release(&[
+        "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz",
+        "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz.minisig",
+    ]);
     assert!(matches!(
         select_asset(&r, t),
         Err(Error::MissingAsset { .. })
+    ));
+    // Missing signature => refuse (an unsigned release is never installed).
+    let r = release(&[
+        "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz",
+        "neil-0.3.0-x86_64-unknown-linux-gnu.tar.gz.sha256",
+    ]);
+    assert!(matches!(
+        select_asset(&r, t),
+        Err(Error::MissingAsset { name, .. }) if name.ends_with(".minisig")
     ));
 }
 
@@ -127,7 +147,17 @@ fn extract_from_fixture_archives() {
 #[test]
 fn url_allowlist() {
     let ok = |s: &str| check_url(&reqwest::Url::parse(s).unwrap()).is_ok();
-    assert!(ok("https://api.github.com/repos/a/b/releases/latest"));
+    assert!(ok(
+        "https://api.github.com/repos/urbanisierung/neil/releases/latest"
+    ));
+    assert!(ok(
+        "https://github.com/urbanisierung/neil/releases/download/v1.0.0/x.tar.gz"
+    ));
+    // SA-32: on GitHub's own hosts only this repository's paths.
+    assert!(!ok("https://api.github.com/repos/a/b/releases/latest"));
+    assert!(!ok("https://github.com/evil/neil/releases/download/v1/x"));
+    assert!(!ok("https://github.com/urbanisierung/neil-evil/x"));
+    assert!(!ok("https://github.com/urbanisierung/neil/../evil/x"));
     assert!(ok("https://objects.githubusercontent.com/x"));
     assert!(ok("https://release-assets.githubusercontent.com/x"));
     assert!(!ok("http://github.com/x"));

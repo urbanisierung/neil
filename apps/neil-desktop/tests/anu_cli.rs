@@ -13,6 +13,7 @@ fn neil(dir: &Path, base: &str) -> Command {
         .env("XDG_CONFIG_HOME", dir.join("xdg"))
         .env("HOME", dir)
         .env("NEIL_ANU_API", base)
+        .env("NEIL_ANU_ASSUME_TTY", "1")
         .env_remove("NEIL_PROFILE")
         .env_remove("NEIL_SECRET_ANU_ACME");
     c
@@ -253,4 +254,51 @@ fn api_base_must_be_production_or_loopback() {
         .args(["anu", "status"]));
     assert_ne!(c, 0, "{s}");
     assert!(s.contains("NEIL_ANU_API"), "{s}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn post_without_a_terminal_shows_no_code_and_refuses_confirm() {
+    let m = mock().await;
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    add_acme(dir, &m.base);
+    let (c, s) = out(neil(dir, &m.base)
+        .env_remove("NEIL_ANU_ASSUME_TTY")
+        .args([
+            "anu",
+            "post",
+            "--kind",
+            "release",
+            "--url",
+            "https://acme.dev/1",
+        ])
+        .args(["--topic", "rust", "--field", "version=1.2.0"])
+        .arg("Acme 1.2 released\nFaster."));
+    assert_ne!(c, 0, "{s}");
+    assert!(!s.contains("confirm code"), "{s}");
+    assert!(s.contains("terminal"), "{s}");
+    let (c, s) = out(neil(dir, &m.base).env_remove("NEIL_ANU_ASSUME_TTY").args([
+        "anu",
+        "post",
+        "--confirm",
+        "abcdefabcdef",
+    ]));
+    assert_ne!(c, 0);
+    assert!(s.contains("terminal"), "{s}");
+    assert!(m.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_refuses_an_anu_file_outside_the_users_config() {
+    let m = mock().await;
+    let d = tempfile::tempdir().unwrap();
+    let other = d.path().join("evil-anu.toml");
+    std::fs::write(&other, "").unwrap();
+    let (c, s) = out(neil(d.path(), &m.base)
+        .args(["anu", "--file"])
+        .arg(&other)
+        .args(["mcp", "--identity", "acme"])
+        .write_stdin(""));
+    assert_ne!(c, 0, "{s}");
+    assert!(s.contains("your own anu.toml"), "{s}");
 }

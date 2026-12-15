@@ -77,6 +77,20 @@ impl FromStr for RepoSlug {
         }
     }
 }
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for RepoSlug {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "RepoSlug".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "description": "A GitHub repository as `owner/name`.",
+            "pattern": "^[A-Za-z0-9._][A-Za-z0-9._-]*/[A-Za-z0-9._][A-Za-z0-9._-]*$",
+            "examples": ["acme/api"]
+        })
+    }
+}
 impl<'de> Deserialize<'de> for RepoSlug {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;

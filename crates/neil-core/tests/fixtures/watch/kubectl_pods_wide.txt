@@ -1,0 +1,5 @@
+NAMESPACE   NAME                            READY   STATUS    RESTARTS      AGE   IP           NODE          NOMINATED NODE   READINESS GATES
+demo        widgets-api-7d9f8b6c5-x2k4p     1/1     Running   0             3h    10.1.0.12    demo-node-1   <none>           <none>
+demo        widgets-web-5c8d7f9b4-m8n2q     1/1     Running   2 (40m ago)   3h    10.1.0.13    demo-node-1   <none>           <none>
+demo        widgets-cron-28374651-abcde     0/1     Completed 0             10m   10.1.0.14    demo-node-2   <none>           <none>
+demo        widgets-db-0                    0/1     Pending   0             20s   <none>       <none>        <none>           <none>

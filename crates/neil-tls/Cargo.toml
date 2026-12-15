@@ -1,0 +1,13 @@
+[package]
+name = "neil-tls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The one rustls client config neil's HTTPS clients use: ring, bundled Mozilla roots"
+
+[lints]
+workspace = true
+
+[dependencies]
+rustls.workspace = true
+webpki-roots.workspace = true

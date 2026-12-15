@@ -9,7 +9,7 @@ shows the sessions of every profile; new sessions run under the **active** profi
 
 ```toml
 [global]
-default_profile = "work"          # required once there is more than one profile
+default_profile = "work"          # unset with several profiles: the first by name (warning)
 
 [[environments]]
 id = "default"
@@ -27,7 +27,7 @@ work_dirs = ["~/src/acme"]        # first entry is the working directory; local 
 default_location = "cloud"        # or "local" (docs/LOCAL.md)
 permission_mode = "default"       # local sessions only: default | acceptEdits | plan | bypassPermissions
 narro_hosts = ["localhost"]          # browser checks (docs/NARRO.md): only these of integrations.narro.allowed_hosts
-notify = ["os", "slack"]          # bridges for its notifications; absent = all
+notify = ["os"]                   # bridges for its notifications; absent = all; unknown names (e.g. "slack") are ignored with a warning
 
 [profiles.personal]
 label = "Personal"
@@ -52,8 +52,8 @@ with one implicit profile named `default`.
 
 ## Choose the active profile
 
-`--profile NAME` > `NEIL_PROFILE=NAME` > `global.default_profile` > the only profile. An
-unknown name is an error, not a fallback. In the window: the profile chip in the top bar or
+`--profile NAME` > `NEIL_PROFILE=NAME` > `global.default_profile` > the first profile by
+name (with a warning when there are several). An unknown name is an error, not a fallback. In the window: the profile chip in the top bar or
 `Shift+P` (a picker in the palette: `Ctrl+P` → "Switch profile"). Switching affects only new sessions; a running session keeps
 the profile it was started with. A child or follow-up session always runs under its parent's
 profile (asking for another one is refused).
@@ -82,7 +82,7 @@ on Windows): `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `LC
 `PROGRAMDATA`, `PROGRAMFILES`, `TEMP`, `TMP`, `PATHEXT`, `COMSPEC`, `HOMEDRIVE`, `HOMEPATH`.
 
 Everything else is dropped — in particular `NEIL_*` (incl. `NEIL_SECRET_*`), tokens such as
-`GH_TOKEN` / `GITHUB_TOKEN` or a Slack `env:` credential, other profiles' scoped overrides,
+`GH_TOKEN` / `GITHUB_TOKEN` other profiles' scoped overrides,
 `GH_*` and `SSH_AUTH_SOCK`. Sessions are `claude --cloud`: git pushes happen in the cloud
 environment with its own credentials, so the local process needs no GitHub token or SSH
 agent. To give a session a credential deliberately, register a tool with
@@ -97,8 +97,8 @@ profile: account `<profile>/<name>` (the implicit `default` profile uses the bar
 Secret names are `[a-z0-9][a-z0-9_-]*` — no `/`, so one profile's name can never reach
 another's entry. `neil secret set` refuses when the config does not load (it will not guess
 the profile). Environment-variable overrides are scoped the same way: outside `default`,
-workflow secrets read `NEIL_SECRET_<NAME>__<PROFILE>` and Slack's `env:VAR` reads
-`VAR__<PROFILE>` — two underscores; `<NAME>` / `<PROFILE>` are upper-cased with `-` → `_`
+workflow secrets read `NEIL_SECRET_<NAME>__<PROFILE>`
+(`VAR__<PROFILE>`) — two underscores; `<NAME>` / `<PROFILE>` are upper-cased with `-` → `_`
 (`neil_core::config::profile::profile_env_var`). The `__` separator never occurs inside a
 name, so the mapping is unambiguous: a variable or secret name containing `__` (or
 consecutive `-`/`_`) never resolves, profile names with consecutive `-`/`_` are rejected,
@@ -106,8 +106,8 @@ and two profiles that differ only in `-` vs `_` (`a-b`, `a_b`) cannot both be co
 `ANTHROPIC_*` (the spawn is refused).
 
 ```sh
-neil --profile work secret set slack-webhook       # reads one line from stdin
-neil --profile personal secret set slack-webhook
+neil --profile work secret set my-secret       # reads one line from stdin
+neil --profile personal secret set my-secret
 ```
 
 ## Layering: config may only narrow
@@ -134,7 +134,7 @@ Profiles follow the same rule as every guard: a later layer (`/etc` → `~/.conf
 - `global.default_profile` may change (it only picks among existing profiles); a layer
   that omits it keeps the earlier one.
 
-## Fleet
+## Sessions
 
 Sessions carry a quiet profile tag when more than one profile exists. Group by profile with
 `[group.<id>] by = "profile"`, or show only the active profile's sessions with the
@@ -148,7 +148,130 @@ Every session started with `claude --cloud` prints its claude.ai link; Neil read
 `https://claude.ai/code/session_…` on the session's screen and keeps it (never overwritten).
 `Shift+O` (or the inspector button, or the palette) opens it in your browser. The browser
 uses whichever claude.ai account it is signed in to — Neil cannot switch browser accounts,
-so use one browser profile per Claude login if you switch often. The URL is built in one
+so give each login its own browser (see [Browser per profile](#browser-per-profile)). The URL is built in one
 place (`neil_core::claude_ai`), the host is fixed to `claude.ai`, the id must be
 `session_` + 8–64 letters/digits, and the browser is started with the URL as a single
 argument (no shell).
+
+## Browser per profile
+
+Links Neil opens (claude.ai session pages, pull requests) go to the system default browser.
+If you use two Claude logins in two browser profiles, set a browser per profile:
+
+```toml
+[global]
+browser = ["firefox", "--new-tab", "{url}"]    # optional fallback for every profile
+
+[profiles.work]
+browser = ["google-chrome", "--profile-directory=Profile 2"]
+```
+
+A profile's `browser` wins over `global.browser`; with neither, the OS default opens the
+link. The value is a command as a list: the program, then its arguments. There is no shell.
+`{url}` in any argument becomes the link; without it, the link is added as the last
+argument. A claude.ai link of a session uses the browser of **that session's profile**;
+a pull request, the claude.ai home page, integration pages (token and install pages) and
+the feedback issue in the window use the **active** profile. `neil feedback` on the command
+line uses the OS default.
+
+Safety: only `http(s)://` links start a browser, checked before the start; the link is one
+argument (never parsed by a shell); the browser is started in the background (a slow or
+missing browser never freezes the window); errors name the program, not the link.
+`browser` is user-config only: a project file cannot change it. `neil doctor` warns when
+the program is not found.
+
+Recipes (put the list in `browser = [...]`):
+
+| Browser | Command list |
+|---|---|
+| Chrome / Chromium / Brave / Edge (Linux) | `["google-chrome", "--profile-directory=Profile 2"]` (`chromium`, `brave-browser`, `microsoft-edge`); the folder name is under `chrome://version` → "Profile Path" |
+| Firefox (named profile) | `["firefox", "-P", "work", "--new-tab"]` |
+| Firefox (profile folder) | `["firefox", "--profile", "/home/me/.mozilla/firefox/work", "--new-tab"]` |
+| macOS, Chrome | `["open", "-na", "Google Chrome", "--args", "--profile-directory=Profile 2"]` (the link is added last; `open` hands it to the browser) |
+| macOS, Firefox | `["open", "-na", "Firefox", "--args", "-P", "work", "--new-tab"]` |
+| Windows, Chrome | `["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "--profile-directory=Profile 2"]` |
+| Windows, Edge | `["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "--profile-directory=Profile 2"]` |
+
+Firefox with `-P` starts a new instance if that profile is not running; if Firefox runs
+with another profile, use `--no-remote` or close it first. This was checked by unit tests of
+the command building; real browsers were not started in CI.
+
+## Several instances at once (`--instance`)
+
+One Neil window shows every profile. To run **several Neils side by side, one per profile**,
+give each a name:
+
+```sh
+neil --instance work      # profile "work"
+neil --instance home      # profile "home", at the same time
+NEIL_INSTANCE=work neil   # the same, from the environment
+```
+
+A named instance is a separate app with its own state. Nothing is shared that could block
+another instance:
+
+| What | Where, for instance `NAME` |
+|---|---|
+| Data dir (database, `neil.log`, prefs, plugins, backups) | `<global.data_dir>/instances/NAME` (default `~/.local/share/neil/instances/NAME`) |
+| App lock | `<data dir>/neil.lock`, one per instance. A try-lock: nothing waits for it |
+| Web page | a free port by default (`surface.web.port` unset or `0`), written to `<data dir>/web.port` |
+| Config files, keychain | shared, read-only at run time |
+
+* **Profile pin.** The instance runs one profile: `--profile P` if you give it, else the
+  profile called `NAME` when `[profiles.NAME]` exists, else the normal default. Switching
+  profile in the window (or by key) is refused with a message that names the pin.
+* **Same name twice.** The second start exits at once with
+  `Neil instance "NAME" is already running (data dir …)`. It never waits and never touches
+  the first. A different name starts normally.
+* **Names.** 1-32 characters of `a-z 0-9 - _`, starting with a letter or digit.
+* **Every command** accepts `--instance`: `neil --instance work sessions list` reads that
+  instance's database.
+* **Workflows and subscriptions.** Instances have separate databases but share one small
+  registry, so a schedule fires once however many instances run (next section).
+* A taken web port never leaves the page dead: Neil says so on stderr and uses a free port.
+
+## Instances that know each other
+
+Every instance on the machine, named or not, keeps one row in a shared registry,
+`<data root>/instances.db` (the data dir without its `instances/NAME` tail; default
+`~/.local/share/neil/instances.db`). The row holds the instance name (`main` without
+`--instance`), its profile, its pid, a random start nonce (so a reused pid is never taken
+for the old process), its start and heartbeat times and the ids of the sessions whose
+terminal it hosts. Nothing secret is stored.
+
+| What | How |
+|---|---|
+| Heartbeat | every 5 s, on a job; a row older than 20 s is dead and removed; a clean exit removes its row at once |
+| Leader | per profile: the oldest live instance running that profile (when none runs it, the oldest live instance) |
+| Workflow schedules | the leader claims each due slot in the registry (one atomic insert) and runs it; the others count a claimed slot as done and keep an unclaimed one due for 60 s, so a leader killed before its slot is taken over and the slot runs once, late but not lost |
+| Config subscriptions (`[[subscription]]`) | polled by the leader of the instance's profile only |
+| Status line | under Projects: `schedules: run by <name>` when another instance leads this one's profile |
+| `⧉` | a session row whose terminal another instance hosts; Details say `⧉ live in <name>` |
+| Read-only | Details of such a session do not take the keyboard; `Enter`/`i` asks first (`y` takes it, any other key keeps it there), or says that the terminal is only in that window |
+| `I` | the instances card: name, profile, the profiles whose schedules it runs, sessions open |
+| `neil instances [--json]` | the same, read only (a missing registry is "no Neil instance is running" and is not created) |
+
+**Never waits.** The registry has its own connection; each statement gives up after 50 ms
+and runs on a job, never on the UI thread. A locked, slow or unreadable registry shows
+`instances: unknown` under Projects. One failed heartbeat keeps the last rows; after 20 s
+without a good read an instance runs its schedules alone, as Neil did before instances
+knew each other. A file that is not a database is moved aside to `instances.db.corrupt`
+and a new one is made; a deleted one is made again on the next heartbeat.
+
+What still runs in every instance: event-triggered workflows and command watches (they come
+from the instance's own database), and `neil wf serve` (a separate process with no row).
+`neil demo` joins no registry.
+
+Known limits (by design for now):
+
+- The schedule toggle (`neil wf schedule enable/disable`) lives in each instance's own database, but
+  only the leader runs the schedule: toggle it in the instance that leads its profile
+  (`neil instances`). A toggle in a follower changes nothing until that follower leads.
+- A new leader polls a config subscription from its own last cursor, so events the old
+  leader already reported since then can be reported again once after a takeover.
+- An instance that restarts within 20 s of a crash sees its old row until it is dead:
+  for those seconds it may show `schedules: run by <its own name>` and `⧉` on its own
+  sessions. Schedules are late, not lost.
+- A process paused for longer than 20 s (a suspended laptop) leads again when it comes back
+  if it is the oldest; the slot claims keep each run single.
+- `neil instances` opens the registry read only: it never creates, repairs or changes it.

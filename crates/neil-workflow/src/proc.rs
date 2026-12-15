@@ -89,6 +89,9 @@ pub async fn run(p: ProcSpec) -> Result<ProcOut, String> {
     for (k, v) in &p.env {
         c.env(k, v.expose());
     }
+    // Block git's `ext::`/`fd::` remote helpers set last so a step's env cannot lift it.
+    c.env("GIT_ALLOW_PROTOCOL", "https:ssh:git:file")
+        .env("GIT_PROTOCOL_FROM_USER", "0");
     let mut child = c.spawn().map_err(|e| format!("start {prog:?}: {e}"))?;
     let (o, e) = (child.stdout.take(), child.stderr.take());
     let (out, err, st) = tokio::join!(read_all(o), read_all(e), child.wait());
@@ -98,4 +101,28 @@ pub async fn run(p: ProcSpec) -> Result<ProcOut, String> {
         stdout: tail(&out),
         stderr: tail(&err),
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn child_gets_git_protocol_limits_even_if_step_env_sets_them() {
+        let o = run(ProcSpec {
+            argv: vec![
+                "sh".into(),
+                "-c".into(),
+                "echo $GIT_ALLOW_PROTOCOL/$GIT_PROTOCOL_FROM_USER".into(),
+            ],
+            cwd: None,
+            env: vec![(
+                "GIT_ALLOW_PROTOCOL".into(),
+                crate::host::EnvVal::Plain("ext".into()),
+            )],
+            inherit: vec![],
+        })
+        .await
+        .unwrap();
+        assert_eq!(o.stdout.trim(), "https:ssh:git:file/0");
+    }
 }

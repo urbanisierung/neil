@@ -42,6 +42,9 @@ pub struct RunOpts {
     /// At most one run per (workflow, dedupe), e.g. the event id.
     pub dedupe: Option<String>,
     pub dry_run: bool,
+    /// The person starting this run confirmed its approve steps. Set only by an explicit,
+    /// interactive request (`neil wf run --confirm-approve`); never by a schedule or event.
+    pub confirm_approve: bool,
     /// Whole-run limit (`[schedule] max_runtime`); exceeded ⇒ the run fails.
     pub max_runtime: Option<Duration>,
     pub sink: Option<UnboundedSender<LogLine>>,
@@ -70,6 +73,13 @@ pub struct Engine {
     pub host: Arc<dyn Host>,
     pub history: Option<History>,
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+}
+
+/// Whether any step of `l` needs the person's confirmation (`gh` `approve`).
+pub fn needs_confirm(reg: &Registry, l: &Loaded) -> bool {
+    l.wf.steps
+        .iter()
+        .any(|s| reg.get(&s.kind).is_some_and(|k| k.needs_confirm(&s.params)))
 }
 
 pub fn now_unix() -> i64 {
@@ -165,6 +175,20 @@ impl Engine {
             ));
         }
         let inputs = resolve_inputs(l, &o.inputs)?;
+        if !o.dry_run && needs_confirm(&self.registry, l) {
+            if o.trigger != "manual" {
+                return Err(format!(
+                    "{} has an approve step: it runs only by hand (`neil wf run`), not from {}",
+                    l.wf.name, o.trigger
+                ));
+            }
+            if !o.confirm_approve {
+                return Err(format!(
+                    "{} has an approve step: confirm with `neil wf run {} --confirm-approve`",
+                    l.wf.name, l.wf.name
+                ));
+            }
+        }
         let redact = RunRedactor::default();
         let run_id = uuid::Uuid::now_v7().to_string();
         let now = (self.clock)();
@@ -202,12 +226,12 @@ impl Engine {
         }
         let hb = self.history.clone().map(|h| {
             let (id, clock) = (run_id.clone(), self.clock.clone());
-            tokio::spawn(async move {
+            tokio::spawn(neil_core::task::boxed(async move {
                 loop {
                     tokio::time::sleep(Duration::from_secs(30)).await;
                     let _ = h.heartbeat(&id, clock());
                 }
-            })
+            }))
         });
         let log = Logger {
             run_id: run_id.clone(),
@@ -368,10 +392,28 @@ impl Engine {
                             log: &line,
                             redact,
                             sessions: &sessions,
+                            approve_confirmed: o.confirm_approve && o.trigger == "manual",
                         };
+                        let before = sessions.lock().expect("lock").len();
                         let r = match tokio::time::timeout(timeout, kind.run(&cx)).await {
                             Ok(r) => r,
-                            Err(_) => Err(format!("timed out after {}s", timeout.as_secs())),
+                            Err(_) => {
+                                // Stop the sessions this attempt started, not just fail the step.
+                                let mine: Vec<String> =
+                                    sessions.lock().expect("lock")[before..].to_vec();
+                                for id in mine {
+                                    match self.host.terminate(&id).await {
+                                        Ok(()) => {
+                                            log.line(sid, &format!("session {id} terminated"))
+                                        }
+                                        Err(e) => log.line(
+                                            sid,
+                                            &format!("session {id} not terminated: {e}"),
+                                        ),
+                                    }
+                                }
+                                Err(format!("timed out after {}s", timeout.as_secs()))
+                            }
                         };
                         match r {
                             Ok(mut out) => {

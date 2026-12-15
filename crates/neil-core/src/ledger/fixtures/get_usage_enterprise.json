@@ -1,0 +1,5 @@
+{"rate_limits_available":true,"subscription_type":"enterprise","extra_future_key":{"a":1},"amber_cistern":null,
+"rate_limits":{"five_hour":null,"seven_day":null,"seven_day_opus":null,"seven_day_sonnet":null,"pace":null,
+"spend":{"percent":42.5,"severity":"normal","enabled":true,"used":{"amount_minor":4250,"currency":"USD","exponent":2},"limit":{"amount_minor":10000,"currency":"USD","exponent":2},"cap":{"credits":{"amount_minor":500,"exponent":2}},"disclaimer":"made up","can_purchase_credits":false,"can_toggle":false},
+"extra_usage":{"is_enabled":true,"monthly_limit":10000,"used_credits":4250,"utilization":42.5,"spend_limit_reached":false,"currency":"USD","decimal_places":2,"credits_can_pay":true,"user_disabled":false}},
+"session":{"total_cost_usd":1.25,"total_api_duration_ms":1000,"total_duration_ms":5000,"total_lines_added":10,"total_lines_removed":2}}

@@ -134,3 +134,40 @@ proptest! {
         prop_assert!(sm.replay(&evs, &facts("", Light::Unknown, 0)).is_ok());
     }
 }
+
+mod context_usage {
+    use neil_rules::ContextUsage;
+
+    #[test]
+    fn no_report_falls_back_to_estimate() {
+        let u = ContextUsage::resolve(None, Some(42)).unwrap();
+        assert_eq!(
+            (u.percent, u.is_estimate, u.label().as_str()),
+            (42, true, "~42%")
+        );
+        assert!(ContextUsage::resolve(None, None).is_none());
+    }
+
+    #[test]
+    fn report_is_canonical_regardless_of_recency() {
+        // Newer or older than the status line: the report wins, no "~".
+        for status in [Some(55), Some(10), None] {
+            let u = ContextUsage::resolve(Some(30), status).unwrap();
+            assert_eq!(
+                (u.percent, u.is_estimate, u.label().as_str()),
+                (30, false, "30%")
+            );
+        }
+    }
+}
+
+#[test]
+fn rules_see_context_as_a_plain_percent() {
+    let mut f = facts("", Light::Unknown, 0);
+    f.context = Some(ContextUsage {
+        percent: 80,
+        is_estimate: true,
+    });
+    let e = Expr::compile("session.context_pct > 50").unwrap();
+    assert!(e.eval_bool(&f.vars()).unwrap());
+}

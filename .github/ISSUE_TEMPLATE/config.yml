@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://github.com/urbanisierung/neil/tree/main/docs
+    about: Read the docs first; docs/FEEDBACK.md explains how feedback works.

@@ -1,0 +1,20 @@
+# Start a deploy session when the `deploy` label is put on a pull request.
+# Needs a github subscription that reports `label_added` (docs/SUBSCRIPTIONS.md).
+name = "deploy-on-label"
+description = "Start a Claude session that deploys a PR once it gets the deploy label"
+
+[inputs.pr]
+description = "Pull request, owner/repo#number"
+required = true
+
+[[trigger]]
+kind = "event"
+event = "gh.label_added"
+if = "event.label == 'deploy'"
+inputs = { pr = "${{ event.pr }}" }
+
+[[step]]
+id = "deploy"
+kind = "claude"
+prompt = "Deploy ${{ inputs.pr }} to staging, then report the URL."
+timeout = "1h"

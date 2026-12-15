@@ -29,19 +29,26 @@ impl Secret {
         if t.is_empty() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty secret"));
         }
-        Ok(Self(Zeroizing::new(t.to_string())))
+        Ok(Self::registered(t))
     }
 
     /// Reads an environment variable (empty or unset ⇒ `None`). The value is never echoed.
     pub fn from_env(var: &str) -> Option<Self> {
         let v = Zeroizing::new(std::env::var(var).ok()?);
-        (!v.trim().is_empty()).then(|| Self(Zeroizing::new(v.trim().to_string())))
+        (!v.trim().is_empty()).then(|| Self::registered(v.trim()))
     }
 
     #[cfg(feature = "keychain")]
     pub fn from_keychain(service: &str, user: &str) -> Result<Self, keyring::Error> {
         let e = keyring::Entry::new(service, user)?;
-        Ok(Self(Zeroizing::new(e.get_password()?)))
+        let v = Zeroizing::new(e.get_password()?);
+        Ok(Self::registered(&v))
+    }
+
+    /// Every constructor goes through here: the value joins the redaction set.
+    fn registered(v: &str) -> Self {
+        crate::redact::register_secret(v);
+        Self(Zeroizing::new(v.to_string()))
     }
 
     pub fn expose(&self) -> &str {

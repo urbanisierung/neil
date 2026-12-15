@@ -11,7 +11,9 @@ workspace = true
 [dependencies]
 flate2 = "1"
 hex.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+minisign-verify = "0.3"
+reqwest = { workspace = true, features = ["json"] }
+neil-tls.workspace = true
 self-replace = "1"
 serde.workspace = true
 serde_json.workspace = true

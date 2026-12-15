@@ -51,7 +51,13 @@
 //!   everywhere else (yes / no and free-text tails) they only take claims away;
 //! * between two options only, on rows indented exactly to where the label starts, when the
 //!   options and those rows all sit in one closed box (`╭…╮` … `╰…╯`): TUIs that wrap their
-//!   own text with hard breaks.
+//!   own text with hard breaks;
+//! * between two options, unboxed, on rows indented exactly to where the label starts, when
+//!   the run ends at a *whole* known footer line ([`is_anchor_footer`]) and the row's first
+//!   word would not have fit on the row above (Claude Code's dialogs: a `────` rule, no box,
+//!   labels broken by the TUI). Aligned rows that fail that fit test are the option's
+//!   [`description`](DecisionOption::description), kept out of the label. In such a run one
+//!   rule directly between two option rows is also allowed (AskUserQuestion).
 //!
 //! A continuation row is never chrome (hint footer, status line). Anything else between
 //! options breaks the menu.
@@ -73,6 +79,9 @@ pub struct DecisionOption {
     pub label: String,
     /// The option the menu cursor (`❯`, and only that glyph) is on; `Enter` confirms it.
     pub current: bool,
+    /// Rows the TUI prints under the label as its description (AskUserQuestion), joined;
+    /// never part of [`label`](Self::label). `None` when the option has none.
+    pub description: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,9 +122,15 @@ pub(crate) struct Found {
     /// The prompt's own rows, borders stripped: question through last option, or the one
     /// yes / no / free-text line. Nothing below it (hints, status line) is part of it.
     pub rows: Vec<String>,
+    /// [`rows`](Self::rows) plus the dialog rows above them (see [`dialog_start`]): what the
+    /// prompt asks about (a command box) is often only there.
+    pub dialog: Vec<String>,
 }
 
 const MAX_LINE: usize = 160;
+/// An option label (joined over its rows) or description: long enough for a path the TUI
+/// broke over several rows, still bounded.
+const MAX_LABEL: usize = 1024;
 
 /// Strip box borders and surrounding blanks from a screen line.
 pub(crate) fn clean(l: &str) -> &str {
@@ -147,16 +162,21 @@ fn option(l: &str) -> Option<DecisionOption> {
     }
     Some(DecisionOption {
         number: n.parse().ok()?,
-        label: clip(rest),
+        label: clip_to(rest, MAX_LABEL),
         current,
+        description: None,
     })
 }
 
 fn clip(s: &str) -> String {
-    if s.chars().count() <= MAX_LINE {
+    clip_to(s, MAX_LINE)
+}
+
+fn clip_to(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
         return s.to_string();
     }
-    let mut t: String = s.chars().take(MAX_LINE - 1).collect();
+    let mut t: String = s.chars().take(max - 1).collect();
     t.push('…');
     t
 }
@@ -243,6 +263,7 @@ const HINTS: &[&str] = &[
     "↑/↓ to navigate",
     "↑↓ to navigate",
     "ctrl+e to explain",
+    "ctrl+x r to report unwanted prompt",
     "? for shortcuts",
 ];
 
@@ -289,6 +310,8 @@ const FOOTERS: &[&str] = &[
     "esc to cancel · tab to amend",
     "esc to cancel · tab to amend · ctrl+e to explain",
     "esc to cancel · tab to add additional instructions",
+    // claude 2.1.339 Bash permission prompt.
+    "tab to amend · ctrl+x r to report unwanted prompt · esc to cancel",
     "enter to confirm · esc to cancel",
     "enter to select · esc to cancel",
     "enter to select · ↑/↓ to navigate · esc to cancel",
@@ -310,6 +333,16 @@ fn anchor_chrome(l: &str) -> bool {
     let low = c.to_lowercase();
     let norm = low.split_whitespace().collect::<Vec<_>>().join(" ");
     FOOTERS.contains(&norm.as_str()) || is_status(&norm)
+}
+
+/// One of [`FOOTERS`] as a whole line (not a blank or the status line).
+fn is_footer_line(l: &str) -> bool {
+    let norm = clean(l)
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    FOOTERS.contains(&norm.as_str())
 }
 
 /// The lowest prompt on screen, judged without a cursor position. See [`extract_at`].
@@ -389,6 +422,7 @@ pub(crate) fn locate(
         form,
         line: lines[i].trim().to_string(),
         rows: vec![clean(lines[i]).to_string()],
+        dialog: cleaned(&lines[dialog_start(&lines, i)..=i]),
     };
     for i in (0..lines.len()).rev() {
         if is_yes_no(lines[i]) {
@@ -410,14 +444,34 @@ pub(crate) fn locate(
         {
             end += 1;
         }
-        let start = run_start(&lines, i, &wrap_seen)?;
+        // A run that ends at a whole known footer may hold rows the TUI laid out itself
+        // (hard line breaks, a rule between options): see [`run_start`].
+        let footed = {
+            let below = &lines[end + 1..];
+            below.iter().all(|l| anchor_chrome(l))
+                && below.iter().any(|l| is_footer_line(l))
+                && below.iter().filter(|l| !clean(l).is_empty()).count() <= MAX_FOOTER
+        };
+        let run = run_start(&lines, i, &wrap_seen, cols.filter(|_| footed))?;
+        let start = run.start;
         let mut options: Vec<DecisionOption> = vec![];
-        for l in &lines[start..=end] {
+        for (r, l) in lines.iter().enumerate().take(end + 1).skip(start) {
             match option(l) {
                 Some(o) => options.push(o),
+                None if run.rules.contains(&r) => {}
+                None if run.descriptions.contains(&r) => {
+                    if let Some(o) = options.last_mut() {
+                        let d = o.description.take().unwrap_or_default();
+                        o.description =
+                            Some(clip_to(format!("{d} {}", clean(l)).trim(), MAX_LABEL));
+                    }
+                }
                 None => {
                     if let Some(o) = options.last_mut() {
-                        o.label = clip(&format!("{} {}", o.label.trim_end_matches('…'), clean(l)));
+                        o.label = clip_to(
+                            &format!("{} {}", o.label.trim_end_matches('…'), clean(l)),
+                            MAX_LABEL,
+                        );
                     }
                 }
             }
@@ -475,13 +529,38 @@ pub(crate) fn locate(
             },
             form: Form::Menu,
             line: line.trim().to_string(),
-            rows: lines[asked.unwrap_or(start)..=end]
-                .iter()
-                .map(|l| clean(l).to_string())
-                .collect(),
+            rows: cleaned(&lines[asked.unwrap_or(start)..=end]),
+            dialog: cleaned(&lines[dialog_start(&lines, asked.unwrap_or(start))..=end]),
         });
     }
     None
+}
+
+fn cleaned(rows: &[&str]) -> Vec<String> {
+    rows.iter().map(|l| clean(l).to_string()).collect()
+}
+
+/// First row of the dialog around a prompt whose first row is `top`: the top edge of the box
+/// holding it (boxes nested above it, e.g. a command box, are inside), else the nearest solid
+/// rule above it (Claude Code's unboxed dialogs), else the top of the screen (fail closed:
+/// more is bound, never less).
+fn dialog_start(lines: &[&str], top: usize) -> usize {
+    let mut depth = 0usize;
+    for k in (0..top).rev() {
+        let t = lines[k].trim();
+        if t.starts_with(['╰', '└']) {
+            depth += 1;
+        } else if t.starts_with(['╭', '┌']) {
+            if depth == 0 {
+                return k;
+            }
+            depth -= 1;
+        } else if depth == 0 && t.chars().count() >= 3 && t.chars().all(|c| matches!(c, '─' | '━'))
+        {
+            return k;
+        }
+    }
+    0
 }
 
 /// Rows one option label may wrap onto.
@@ -512,7 +591,7 @@ fn label_col(l: &str) -> Option<usize> {
 
 /// Cells a row takes, exactly (wide characters two, nothing added): used to say a row is
 /// *full*, so it must not over-count.
-fn cells(l: &str) -> usize {
+pub(crate) fn cells(l: &str) -> usize {
     let wide = |c: &char| {
         matches!(
             u32::from(*c),
@@ -560,28 +639,85 @@ fn aligned(l: &str, col: usize) -> bool {
     lead == col && l.chars().count() > col
 }
 
+/// An option run found by [`run_start`].
+struct Run {
+    /// First row (always an option row).
+    start: usize,
+    /// Rows under a label that are its description, not its continuation.
+    descriptions: Vec<usize>,
+    /// Rules (`────`) between two options.
+    rules: Vec<usize>,
+}
+
+/// Cells a TUI keeps free at the right edge when it breaks its own lines (padding / border).
+const HARD_BREAK_SLACK: usize = 4;
+
+/// Row `next` is the hard-broken continuation of row `prev` in a terminal `cols` wide: its
+/// first word would not have fit at the end of `prev`, so the TUI had to break there.
+fn broke(prev: &str, next: &str, cols: u16) -> bool {
+    let word = clean(next).split_whitespace().next().unwrap_or("");
+    cells(prev.trim_end()) + 1 + cells(word) > usize::from(cols).saturating_sub(HARD_BREAK_SLACK)
+}
+
+/// A rule drawn across the menu (`────`, `╌╌╌╌`): box-drawing characters only.
+fn is_rule(l: &str) -> bool {
+    let t = l.trim();
+    t.chars().count() >= 3 && t.chars().all(|c| matches!(c, '─' | '━' | '╌' | '┄'))
+}
+
 /// First row of the option run whose lowest option row is `i`: option rows, each followed by
 /// at most [`MAX_CONT`] continuation rows: rows the engine flagged as wrapped from a full
 /// row, or rows aligned to the label when the option rows and the continuation all sit in
 /// one closed box. Unboxed, any other row breaks the run. It always starts with an option row.
-fn run_start(lines: &[&str], i: usize, wrap_seen: &dyn Fn(usize) -> bool) -> Option<usize> {
-    let mut start = i;
+///
+/// `footed` (the terminal width) is set only when the run ends at a whole known footer line
+/// ([`FOOTERS`]): the dialogs of TUIs that lay their text out themselves. Then, between two
+/// options, also accepted are rows aligned to the label: first the label's hard-broken
+/// continuation (each row's first word would not have fit on the row above, see [`broke`]),
+/// then at most [`MAX_CONT`] description rows (kept apart from the label); and one rule
+/// directly below an option row.
+fn run_start(
+    lines: &[&str],
+    i: usize,
+    wrap_seen: &dyn Fn(usize) -> bool,
+    footed: Option<u16>,
+) -> Option<Run> {
+    let mut run = Run {
+        start: i,
+        descriptions: vec![],
+        rules: vec![],
+    };
+    let lim = if footed.is_some() {
+        2 * MAX_CONT
+    } else {
+        MAX_CONT
+    };
     let mut j = i;
     while j > 0 {
         let k = j - 1;
         if option(lines[k]).is_some() {
-            start = k;
+            run.start = k;
+            j = k;
+            continue;
+        }
+        if footed.is_some()
+            && is_rule(lines[k])
+            && k > 0
+            && option(lines[k - 1]).is_some()
+            && option(lines[k + 1]).is_some()
+        {
+            run.rules.push(k);
             j = k;
             continue;
         }
         // continuation rows `m..=k` between option row `m - 1` and option row `start`
         let mut m = k;
-        while m > 0 && k - m < MAX_CONT && tailish(lines[m]) && option(lines[m - 1]).is_none() {
+        while m > 0 && k - m + 1 < lim && tailish(lines[m]) && option(lines[m - 1]).is_none() {
             m -= 1;
         }
         let owner = m.checked_sub(1).filter(|o| option(lines[*o]).is_some());
-        let ok = owner.is_some_and(|o| {
-            (m..=k).all(|r| tailish(lines[r]))
+        let strict = |o: usize| {
+            k - m < MAX_CONT
                 && (m..=k).all(|r| {
                     wrap_seen(r)
                         || (boxed_row(lines[o])
@@ -589,14 +725,32 @@ fn run_start(lines: &[&str], i: usize, wrap_seen: &dyn Fn(usize) -> bool) -> Opt
                             && in_box(lines, r)
                             && label_col(lines[o]).is_some_and(|c| aligned(lines[r], c)))
                 })
-        });
-        match (ok, owner) {
-            (true, Some(o)) => {
-                start = o;
-                j = o;
+        };
+        // Unboxed rows the TUI laid out: continuation rows, then description rows.
+        let laid_out = |o: usize| -> Option<Vec<usize>> {
+            let cols = footed?;
+            let col = label_col(lines[o])?;
+            if !(m..=k).all(|r| aligned(lines[r], col)) {
+                return None;
             }
-            _ => break,
+            let cont = (m..=k)
+                .take_while(|r| broke(lines[r - 1], lines[*r], cols))
+                .count();
+            (cont <= MAX_CONT && k + 1 - m - cont <= MAX_CONT).then(|| (m + cont..=k).collect())
+        };
+        let Some(o) = owner.filter(|_| (m..=k).all(|r| tailish(lines[r]))) else {
+            break;
+        };
+        if strict(o) {
+            run.start = o;
+            j = o;
+        } else if let Some(d) = laid_out(o) {
+            run.descriptions.extend(d);
+            run.start = o;
+            j = o;
+        } else {
+            break;
         }
     }
-    Some(start)
+    Some(run)
 }

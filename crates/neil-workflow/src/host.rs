@@ -16,13 +16,18 @@ pub struct ClaudeReq {
     pub location: Option<neil_core::Location>,
     /// Working directory of a local session (literal, validated by the orchestrator).
     pub dir: Option<String>,
+    /// `agent = "claude" | "opencode"`; `None` ⇒ the profile's `default_agent`.
+    pub agent: Option<neil_core::Agent>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct SessionState {
     pub ended: bool,
     pub status: String,
     pub exit_code: Option<i64>,
+    /// Still running, and claude finished its turn (`vt.idle`) with nothing pending after
+    /// it: no decision, no blocking screen, no new turn.
+    pub turn_done: bool,
 }
 
 /// One process, argv only. `env` values may hold secrets: never log this struct.
@@ -61,14 +66,27 @@ pub enum GhRead {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GhWrite {
-    Comment { pr: String, body: String },
-    AutoMerge { pr: String },
+    Comment {
+        pr: String,
+        body: String,
+    },
+    AutoMerge {
+        pr: String,
+    },
+    /// An approving review pinned to the head the host reads now; only in a confirmed run.
+    Approve {
+        pr: String,
+    },
 }
 
 #[async_trait]
 pub trait Host: Send + Sync {
     async fn spawn_claude(&self, req: ClaudeReq) -> Result<String, String>;
     async fn session_state(&self, id: &str) -> Result<SessionState, String>;
+    /// Stop a session this run started (a `claude` step whose turn finished).
+    async fn terminate(&self, _id: &str) -> Result<(), String> {
+        Err("this host cannot stop sessions".into())
+    }
     /// Drive hosted sessions (pump output, watchdog). Called while waiting.
     async fn tick(&self) {}
     /// Pending question of a session (redacted), if it shows a prompt now.

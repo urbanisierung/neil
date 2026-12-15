@@ -17,6 +17,8 @@ struct Mock {
     calls: Mutex<Vec<String>>,
     fail_runs: Mutex<u32>,
     question: Mutex<Option<String>>,
+    /// What `session_state` reports, in order; then an exit 0.
+    states: Mutex<std::collections::VecDeque<SessionState>>,
 }
 impl Mock {
     fn calls(&self) -> Vec<String> {
@@ -31,14 +33,25 @@ impl Mock {
 impl Host for Mock {
     async fn spawn_claude(&self, r: ClaudeReq) -> Result<String, String> {
         self.push(format!("claude {:?} {}", r.repo, r.prompt));
+        if let Some(a) = r.agent {
+            self.push(format!("agent {a}"));
+        }
         Ok("s1".into())
     }
     async fn session_state(&self, _: &str) -> Result<SessionState, String> {
+        if let Some(s) = self.states.lock().unwrap().pop_front() {
+            return Ok(s);
+        }
         Ok(SessionState {
             ended: true,
-            status: "done".into(),
+            status: "exited".into(),
             exit_code: Some(0),
+            turn_done: false,
         })
+    }
+    async fn terminate(&self, id: &str) -> Result<(), String> {
+        self.push(format!("terminate {id}"));
+        Ok(())
     }
     async fn pending_question(&self, _: &str) -> Result<Option<String>, String> {
         Ok(self.question.lock().unwrap().clone())
@@ -316,6 +329,37 @@ timeout = "1m"
     assert!(r.steps[0].error.as_deref().unwrap().contains("timed out"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn timeout_terminates_the_steps_session() {
+    let m = Arc::new(Mock::default());
+    // Never ends: no exit, no finished turn.
+    m.states
+        .lock()
+        .unwrap()
+        .extend((0..100_000).map(|_| SessionState {
+            ended: false,
+            status: "running".into(),
+            exit_code: None,
+            turn_done: false,
+        }));
+    let (e, _) = engine(m.clone());
+    let src = r#"
+name = "slow"
+[[step]]
+id = "c"
+kind = "claude"
+prompt = "x"
+timeout = "1m"
+"#;
+    let r = e
+        .run(&load(src, Origin::User, true), RunOpts::default())
+        .await
+        .unwrap();
+    assert_eq!(r.status, "failed");
+    assert!(r.steps[0].error.as_deref().unwrap().contains("timed out"));
+    assert_eq!(m.calls().iter().filter(|c| *c == "terminate s1").count(), 1);
+}
+
 #[tokio::test]
 async fn second_live_run_and_duplicate_event_are_skipped() {
     let m = Arc::new(Mock::default());
@@ -518,4 +562,230 @@ argv = ["env", "sh", "-c", "echo ${{ inputs.q }}"]
     assert!(l.errors.join("\n").contains("refused"), "{:?}", l.errors);
     assert!(e.run(&l, RunOpts::default()).await.is_err());
     assert!(m.calls().is_empty());
+}
+
+fn agent_flow(extra: &str) -> String {
+    format!("name = \"ag\"\n[[step]]\nid = \"a\"\nkind = \"claude\"\nprompt = \"go\"\n{extra}\n")
+}
+
+fn errs(src: &str) -> Vec<String> {
+    validate(&Workflow::parse(src).unwrap(), &Registry::builtin())
+}
+
+#[test]
+fn step_agent_is_validated_at_load() {
+    assert!(errs(&agent_flow("")).is_empty());
+    assert!(errs(&agent_flow("agent = \"claude\"")).is_empty());
+    assert!(errs(&agent_flow("agent = \"claude\"\nwhere = \"cloud\"")).is_empty());
+    assert!(errs(&agent_flow("agent = \"opencode\"\nwhere = \"local\"")).is_empty());
+    for bad in [
+        "agent = \"opencode\"",
+        "agent = \"opencode\"\nwhere = \"cloud\"",
+    ] {
+        let e = errs(&agent_flow(bad));
+        assert!(
+            e.iter()
+                .any(|m| m.contains("opencode") && m.contains("local")),
+            "{e:?}"
+        );
+    }
+    assert!(errs(&agent_flow("agent = \"codex\"\nwhere = \"local\"")).is_empty());
+    let e = errs(&agent_flow("agent = \"codex\""));
+    assert!(
+        e.iter().any(|m| m.contains("codex") && m.contains("local")),
+        "{e:?}"
+    );
+    let e = errs(&agent_flow("agent = \"Not An Agent\"\nwhere = \"local\""));
+    assert!(!e.is_empty(), "an invalid agent name must be refused");
+}
+
+#[tokio::test]
+async fn step_agent_reaches_the_host() {
+    let m = Arc::new(Mock::default());
+    let (e, _) = engine(m.clone());
+    let wf = load(
+        &agent_flow("agent = \"opencode\"\nwhere = \"local\""),
+        Origin::User,
+        true,
+    );
+    assert!(wf.errors.is_empty(), "{:?}", wf.errors);
+    let r = e
+        .run(
+            &wf,
+            RunOpts {
+                trigger: "manual".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status, "ok", "{r:?}");
+    assert!(
+        m.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c == "agent opencode")
+    );
+}
+
+// ---- claude step: a finished turn completes it ----
+
+fn running(turn_done: bool) -> SessionState {
+    SessionState {
+        ended: false,
+        status: "running".into(),
+        exit_code: None,
+        turn_done,
+    }
+}
+
+const ONE_CLAUDE: &str = r#"
+name = "one"
+[[step]]
+id = "fix"
+kind = "claude"
+prompt = "fix it"
+timeout = "5s"
+"#;
+
+async fn run_one(m: Arc<Mock>) -> neil_workflow::RunReport {
+    let (e, _) = engine(m);
+    let l = load(ONE_CLAUDE, Origin::User, true);
+    e.run(&l, RunOpts::default()).await.unwrap()
+}
+
+#[tokio::test]
+async fn claude_step_completes_when_the_turn_finishes_and_ends_its_session() {
+    let m = Arc::new(Mock::default());
+    // working, then blocked on a prompt (still running, no finished turn), then done
+    m.states
+        .lock()
+        .unwrap()
+        .extend([running(false), running(false), running(true)]);
+    let r = run_one(m.clone()).await;
+    assert_eq!(r.status, "ok", "{r:?}");
+    let o = &r.steps[0].outputs;
+    assert_eq!(o["status"], "done");
+    assert_eq!(o["session_id"], "s1");
+    assert!(o["exit_code"].is_null());
+    assert_eq!(m.calls().last().unwrap(), "terminate s1");
+}
+
+#[tokio::test]
+async fn claude_step_still_completes_on_exit_and_fails_on_error_exit() {
+    let m = Arc::new(Mock::default());
+    let r = run_one(m.clone()).await;
+    assert_eq!(r.status, "ok");
+    assert_eq!(r.steps[0].outputs["status"], "exited");
+    assert!(!m.calls().iter().any(|c| c.starts_with("terminate")));
+    let m = Arc::new(Mock::default());
+    m.states.lock().unwrap().push_back(SessionState {
+        ended: true,
+        status: "failed".into(),
+        exit_code: Some(1),
+        turn_done: false,
+    });
+    let r = run_one(m).await;
+    assert_eq!(r.status, "failed");
+}
+
+// ---- approve: only in a run the person confirmed by hand ----------------------------------
+
+const APPROVE: &str = r#"
+name = "appr"
+"#;
+const APPROVE_STEP: &str = r#"
+[[step]]
+id = "ok"
+kind = "gh"
+action = "approve"
+pr = "acme/api#7"
+"#;
+fn approve_wf(mid: &str) -> String {
+    format!("{APPROVE}{mid}{APPROVE_STEP}")
+}
+
+#[test]
+fn approve_takes_no_body_and_never_a_schedule_or_event() {
+    assert!(
+        errs(&approve_wf("")).is_empty(),
+        "{:?}",
+        errs(&approve_wf(""))
+    );
+    assert!(!errs(&format!("{}body = \"x\"\n", approve_wf(""))).is_empty());
+    let sched = approve_wf("[schedule]\nevery = \"1h\"\nprofile = \"p\"\n");
+    assert!(
+        errs(&sched)
+            .iter()
+            .any(|e| e.contains("never runs unattended")),
+        "{:?}",
+        errs(&sched)
+    );
+    let ev = approve_wf("[[trigger]]\nkind = \"event\"\nevent = \"session.exited\"\n");
+    assert!(
+        errs(&ev)
+            .iter()
+            .any(|e| e.contains("never runs unattended")),
+        "{:?}",
+        errs(&ev)
+    );
+}
+
+#[tokio::test]
+async fn approve_runs_only_when_confirmed_by_hand() {
+    let l = load(&approve_wf(""), Origin::User, true);
+    for (trigger, confirm) in [("manual", false), ("palette", true), ("schedule", true)] {
+        let m = Arc::new(Mock::default());
+        let (e, _) = engine(m.clone());
+        let r = e
+            .run(
+                &l,
+                RunOpts {
+                    trigger: trigger.into(),
+                    confirm_approve: confirm,
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(r.is_err(), "{trigger} {confirm}");
+        assert!(m.calls().is_empty(), "{trigger}: {:?}", m.calls());
+    }
+    let m = Arc::new(Mock::default());
+    let (e, _) = engine(m.clone());
+    let r = e
+        .run(
+            &l,
+            RunOpts {
+                trigger: "manual".into(),
+                confirm_approve: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status, "ok", "{r:?}");
+    assert!(
+        m.calls()
+            .iter()
+            .any(|c| c.contains("Approve") && c.contains("acme/api#7")),
+        "{:?}",
+        m.calls()
+    );
+    // A dry run needs no confirmation and writes nothing.
+    let m = Arc::new(Mock::default());
+    let (e, _) = engine(m.clone());
+    let r = e
+        .run(
+            &l,
+            RunOpts {
+                trigger: "manual".into(),
+                dry_run: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status, "dry-run");
+    assert!(m.calls().iter().all(|c| !c.contains("gh_write")));
 }

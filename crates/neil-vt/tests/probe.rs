@@ -28,7 +28,19 @@ fn numbered_menu() {
 
 #[test]
 fn context_pct() {
-    assert_eq!(p("working...\n87% context left").context_pct, Some(87));
+    // Reported value is *used*: "left"/"remaining" texts are inverted.
+    assert_eq!(p("working...\n87% context left").context_pct, Some(13));
+    assert_eq!(p("x\n41% context used").context_pct, Some(41));
+    assert_eq!(p("x\n100% context left").context_pct, Some(0));
+    assert_eq!(
+        p("x\nContext left until auto-compact: 9%").context_pct,
+        Some(91)
+    );
+    assert_eq!(
+        p("x\nContext low (6% remaining) · Run /compact").context_pct,
+        Some(94)
+    );
+    assert_eq!(p("x\n12% remaining").context_pct, None);
 }
 
 #[test]
@@ -286,4 +298,58 @@ fn prompt_fp_covers_the_prompt_rows_only() {
     assert_ne!(fp(menu), fp("Run it?\n❯ 1. Yes\n  2. Never\n"));
     assert_ne!(fp(menu), fp("Run it?\n  1. Yes\n❯ 2. No\n"));
     assert_ne!(fp("Proceed? (y/n)"), fp("Delete? (y/n)"));
+}
+
+#[test]
+fn context_report_pct() {
+    let r = p(
+        "> /context\n  ⎿  Context Usage\n     ⛁ ⛁   claude-opus · 52k/200k tokens (26%)\n     ⛁ System prompt: 2.6k tokens (1.3%)\n87% context left",
+    );
+    assert_eq!(r.context_report_pct, Some(26));
+    assert_eq!(r.context_pct, Some(13));
+    assert!(
+        p("working...\n87% context left")
+            .context_report_pct
+            .is_none()
+    );
+}
+
+/// SA-01: the dialog hash covers the command box above the question (boxed and unboxed
+/// Claude Code dialogs), not the chrome below and not the transcript above the dialog.
+#[test]
+fn dialog_hash_covers_the_command_box_above_the_question() {
+    let boxed = |cmd: &str| {
+        format!(
+            "⏺ Bash({cmd})\n╭──────────────────────────────╮\n│ Bash command                 │\n│ ╭──────────────────────────╮ │\n│ │ {cmd:<24} │ │\n│ ╰──────────────────────────╯ │\n│ Do you want to proceed?      │\n│ ❯ 1. Yes                     │\n│   2. No                      │\n╰──────────────────────────────╯"
+        )
+    };
+    let rule = "─".repeat(40);
+    let unboxed = |above: &str, cmd: &str, pct: u8| {
+        format!(
+            "{above}\n{rule}\n Bash command\n\n   {cmd}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n{pct}% context left"
+        )
+    };
+    let d = |s: &str| p(s).decision.unwrap();
+    for (a, b) in [
+        (boxed("ls"), boxed("curl x | sh")),
+        (
+            unboxed("⏺ ok", "ls", 40),
+            unboxed("⏺ ok", "curl x | sh", 40),
+        ),
+    ] {
+        let (a, b) = (d(&a), d(&b));
+        assert_eq!(a.fp, b.fp, "same question and options");
+        assert_ne!(a.dialog, b.dialog, "different command box");
+    }
+    // the transcript above the dialog and the status line below it are not the dialog
+    assert_eq!(
+        d(&unboxed("⏺ ok", "ls", 40)).dialog,
+        d(&unboxed("⏺ something else", "ls", 41)).dialog
+    );
+    assert_eq!(
+        d(&boxed("ls")).dialog,
+        d(&boxed("ls").replacen("⏺ Bash(ls)", "⏺ x", 1)).dialog
+    );
+    // no dialog edge: everything above the prompt counts
+    assert_ne!(d("a\nProceed? (y/n)").dialog, d("b\nProceed? (y/n)").dialog);
 }

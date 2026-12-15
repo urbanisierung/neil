@@ -1,0 +1,14 @@
+⏺ I'll run the tests for the demo crate.
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   cargo test -p demo
+   Run the demo tests
+
+ Allow this command
+ › [y] Allow once
+   [a] Allow for this project
+   [n] Deny, and say what to do instead
+
+ y / a / n to choose · Esc: back

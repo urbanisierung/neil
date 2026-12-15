@@ -39,8 +39,13 @@ fn empty_file_validates() {
 
 #[test]
 fn explicit_envs_still_checked() {
+    // one entry and no default: valid (the default names nothing an edit can remove)
     let c = load_str("[[environments]]\nid = \"a\"\n").unwrap();
-    assert_eq!(c.global.default_environment, "default");
+    assert_eq!(c.global.default_environment, None);
+    check(&c).unwrap();
+    // an explicit default that is not in the list stays an error
+    let c = load_str("[global]\ndefault_environment = \"default\"\n[[environments]]\nid = \"a\"\n")
+        .unwrap();
     let errs = check(&c).unwrap_err();
     assert_eq!(paths(&errs), ["global.default_environment"]);
 }
@@ -70,4 +75,14 @@ fn environment_lookup() {
     let c = load_str("[[environments]]\nid = \"a\"\ncloud_env_id = \"e\"\n").unwrap();
     assert_eq!(environment(&c, "a").unwrap().cloud_env_id, "e");
     assert!(environment(&c, DEFAULT_ENVIRONMENT).is_none());
+}
+
+/// Retention deletes history, so it is opt-in: an upgrade never removes data on its own.
+#[test]
+fn retention_is_off_unless_enabled() {
+    assert!(!RetentionCfg::default().enabled);
+    let c: RetentionCfg = toml::from_str("archived_events_keep = 500").unwrap();
+    assert!(!c.enabled);
+    let c: RetentionCfg = toml::from_str("enabled = true").unwrap();
+    assert!(c.enabled);
 }

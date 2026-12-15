@@ -1,0 +1,2 @@
+{"Name":"widgets-api-1","Service":"api","State":"running","Health":"healthy","Status":"Up 2 hours (healthy)","ExitCode":0}
+{"Name":"widgets-db-1","Service":"db","State":"running","Health":"starting","Status":"Up 3 seconds (health: starting)","ExitCode":0}

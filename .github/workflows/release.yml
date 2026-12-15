@@ -30,7 +30,7 @@ permissions:
 jobs:
   release:
     if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     concurrency:
@@ -62,8 +62,13 @@ jobs:
   build:
     needs: release
     if: ${{ needs.release.outputs.tag != '' }}
+    # release-build.yml: `publish` writes the release and the provenance attestation;
+    # `sign` reads the run's artifacts.
     permissions:
       contents: write
+      actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release-build.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
@@ -72,7 +77,7 @@ jobs:
     # After `release`, so the PR is computed against the tag just created.
     needs: release
     if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       pull-requests: write

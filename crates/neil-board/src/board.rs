@@ -1,9 +1,9 @@
 use crate::{group, overlay::Overlay};
-use neil_core::{Light, LightRank, Location, SessionId, config::Config};
+use neil_core::{Agent, Light, LightRank, Location, SessionId, config::Config};
 use neil_rules::{AttentionHit, SessionFacts};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PrView {
     pub repo: String,
     pub number: u64,
@@ -11,7 +11,7 @@ pub struct PrView {
     pub stage: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SessionView {
     pub facts: SessionFacts,
     pub parent: Option<SessionId>,
@@ -29,6 +29,45 @@ pub struct SessionView {
     /// Working directory of a local session. Local-only information: never put it on a
     /// board, a bridge or any remote surface.
     pub work_dir: Option<String>,
+    /// The checkout of a cloud session Neil did not spawn (no `work_dir`): a `[[repos]]`
+    /// path, a clone under the profile's work folders whose `origin` is its repository, or
+    /// one Neil cloned. Resolved off the UI thread and cached; `None` while unknown, and
+    /// always for a repository the config hides. Local-only, like `work_dir`.
+    pub checkout: Option<String>,
+    /// What a clone of the repository would do, offered when there is no checkout.
+    pub clone_plan: Option<neil_core::checkout::ClonePlan>,
+    /// Coding agent the session runs (claude or opencode); fixed at spawn.
+    pub agent: Agent,
+    /// Adopted by cloud discovery: Neil did not start it.
+    pub discovered: bool,
+    /// Branch found by discovery (inspector only).
+    pub branch: Option<String>,
+    /// Subagents from the newest `session.cloud_status` event (not sessions: leaf rows).
+    pub subagents: Vec<SubagentView>,
+    /// The parent's status names this session as a child (a true link, not inferred).
+    pub status_child: bool,
+    /// Unix time of the newest change (event, output or push); 0 = unknown.
+    pub last_change: i64,
+    /// Unix time the user last looked at it (round 3, D18); `None` = never.
+    pub last_seen: Option<i64>,
+}
+
+impl SessionView {
+    /// The folder claude works in for this session on this machine: its own working
+    /// directory, else the resolved checkout of its repository.
+    pub fn checkout_dir(&self) -> Option<&str> {
+        self.work_dir.as_deref().or(self.checkout.as_deref())
+    }
+}
+
+/// A subagent a cloud session reported through its status ref.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubagentView {
+    pub id: String,
+    /// Agent type (`Explore`, ...): the leaf row's label.
+    pub kind: String,
+    /// `false`: finished (kept, drawn dimmed).
+    pub running: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -43,6 +82,52 @@ pub struct BoardInput<'a> {
     pub sessions: &'a [SessionView],
     pub now: i64,
     pub filter: BoardFilter,
+    /// User groups (left rail), in rail order; empty = config grouping only.
+    pub user_groups: &'a [UserGroup],
+}
+
+/// A user group of sessions (an epic or a feature), as stored. I/O-free mirror of
+/// `neil_storage::GroupRow`; see `docs/design/sidebar.md`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UserGroup {
+    pub id: i64,
+    pub title: String,
+    pub collapsed: bool,
+    /// Made by automatic grouping, not by hand.
+    pub auto: bool,
+    /// Member sessions in rail order.
+    pub members: Vec<SessionId>,
+}
+
+/// Aggregate state of a group's sessions (subtrees included, silenced ones left out of
+/// `needs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GroupStats {
+    pub sessions: usize,
+    /// Red: needs you.
+    pub needs: usize,
+    /// Green / pending: working or starting.
+    pub working: usize,
+    /// Grey: done.
+    pub done: usize,
+}
+
+impl GroupStats {
+    fn add(&mut self, n: &TreeNode) {
+        self.sessions += 1;
+        match n.own_light {
+            Light::Red if !n.silenced => self.needs += 1,
+            Light::Green | Light::Pending => self.working += 1,
+            Light::Grey => self.done += 1,
+            _ => {}
+        }
+        n.children.iter().for_each(|c| self.add(c));
+    }
+    pub fn of(roots: &[TreeNode]) -> Self {
+        let mut s = Self::default();
+        roots.iter().for_each(|r| s.add(r));
+        s
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -50,6 +135,9 @@ pub struct TreeNode {
     pub id: SessionId,
     pub title: String,
     pub repo: Option<String>,
+    /// Name of the declared Claude Code project (`[[project]]`) whose repository or folder
+    /// this session belongs to. The name only: never the folder.
+    pub project: Option<String>,
     pub own_light: Light,
     /// worst(own, non-silenced children)
     pub light: Light,
@@ -59,6 +147,10 @@ pub struct TreeNode {
     pub silenced: bool,
     /// Where the session runs (never its directory).
     pub location: Location,
+    pub agent: Agent,
+    pub discovered: bool,
+    pub subagents: Vec<SubagentView>,
+    pub status_child: bool,
     pub children: Vec<TreeNode>,
 }
 
@@ -70,6 +162,16 @@ pub struct GroupNode {
     pub title: String,
     pub light: Light,
     pub roots: Vec<TreeNode>,
+    /// Id of the user group this node shows; `None` for a config group.
+    pub user: Option<i64>,
+    pub stats: GroupStats,
+    /// Stored fold state (user groups only; config groups fold in the UI).
+    pub collapsed: bool,
+}
+
+/// Rail key of a user group.
+pub fn user_key(id: i64) -> String {
+    format!("u:{id}")
 }
 
 #[derive(Clone, Debug, Default)]
@@ -106,6 +208,8 @@ struct Ctx<'a> {
     i: &'a BoardInput<'a>,
     by_id: BTreeMap<&'a SessionId, &'a SessionView>,
     kids: BTreeMap<&'a SessionId, Vec<&'a SessionView>>,
+    /// The user's home, to read `~/` in `[[project]] dirs` (one read per board build).
+    home: Option<std::path::PathBuf>,
 }
 
 impl Ctx<'_> {
@@ -127,6 +231,22 @@ impl Ctx<'_> {
             id: s.facts.id.clone(),
             title: s.title.clone(),
             repo: s.facts.repo.clone(),
+            // A tag the user made (a pasted session link) wins over the repository match,
+            // when its project is still declared.
+            project: s
+                .overlay
+                .project
+                .as_deref()
+                .and_then(|n| neil_core::claude_projects::by_name(self.i.cfg, n))
+                .or_else(|| {
+                    neil_core::claude_projects::of_session(
+                        self.i.cfg,
+                        s.facts.repo.as_deref(),
+                        s.checkout_dir(),
+                        self.home.as_deref(),
+                    )
+                })
+                .map(|p| p.name.clone()),
             own_light: s.facts.light,
             light,
             state: s.facts.state.clone(),
@@ -134,6 +254,10 @@ impl Ctx<'_> {
             pinned: s.overlay.pinned(self.i.cfg),
             silenced,
             location: s.location,
+            agent: s.agent,
+            discovered: s.discovered,
+            subagents: s.subagents.clone(),
+            status_child: s.status_child,
             children,
         }
     }
@@ -170,17 +294,36 @@ pub fn build(i: &BoardInput) -> Board {
         .collect();
     vis.sort_by(|a, b| a.facts.id.cmp(&b.facts.id));
     let by_id: BTreeMap<_, _> = vis.iter().map(|s| (&s.facts.id, *s)).collect();
+    // A grouped session is a root of its group, whatever its parent.
+    let member: BTreeMap<&SessionId, (usize, usize)> = i
+        .user_groups
+        .iter()
+        .enumerate()
+        .flat_map(|(g, u)| u.members.iter().enumerate().map(move |(o, m)| (m, (g, o))))
+        .collect();
     let mut kids: BTreeMap<&SessionId, Vec<&SessionView>> = BTreeMap::new();
     let mut roots: Vec<&SessionView> = Vec::new();
     for s in &vis {
         match &s.parent {
-            Some(p) if p != &s.facts.id && by_id.contains_key(p) => {
+            Some(p)
+                if p != &s.facts.id
+                    && by_id.contains_key(p)
+                    && !member.contains_key(&s.facts.id) =>
+            {
                 kids.entry(p).or_default().push(s)
             }
             _ => roots.push(s),
         }
     }
-    let cx = Ctx { i, by_id, kids };
+    let home = (!i.cfg.project.is_empty())
+        .then(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+        .flatten();
+    let cx = Ctx {
+        i,
+        by_id,
+        kids,
+        home,
+    };
     let mut seen = BTreeSet::new();
     let mut trees: Vec<(&SessionView, TreeNode)> =
         roots.iter().map(|r| (*r, cx.node(r, &mut seen))).collect();
@@ -192,11 +335,40 @@ pub fn build(i: &BoardInput) -> Board {
     }
     let rule = group::rule(i.cfg);
     let mut groups: BTreeMap<String, Vec<TreeNode>> = BTreeMap::new();
+    let mut user: Vec<Vec<(usize, TreeNode)>> = vec![vec![]; i.user_groups.len()];
+    let mut out = Vec::new();
     for (s, t) in trees {
+        if let Some(&(g, o)) = member.get(&s.facts.id) {
+            user[g].push((o, t));
+            continue;
+        }
         let k = rule.map_or_else(|| "all".to_string(), |(_, g)| group::key_of(&g.by, s));
         groups.entry(k).or_default().push(t);
     }
-    let mut out = Vec::new();
+    // User groups first, in their stored order; members in their dragged order. Empty
+    // groups stay (a drop target), except under the unread filter.
+    for (u, mut v) in i.user_groups.iter().zip(user) {
+        v.sort_by_key(|(o, _)| *o);
+        let mut roots: Vec<TreeNode> = v.into_iter().map(|(_, t)| t).collect();
+        if i.filter.unread_only {
+            roots = roots.into_iter().filter_map(prune_unread).collect();
+            if roots.is_empty() {
+                continue;
+            }
+        }
+        out.push(GroupNode {
+            by: "user".into(),
+            key: user_key(u.id),
+            title: u.title.clone(),
+            light: i
+                .rank
+                .worst(roots.iter().filter(|r| !r.silenced).map(|r| r.light)),
+            stats: GroupStats::of(&roots),
+            user: Some(u.id),
+            collapsed: u.collapsed,
+            roots,
+        });
+    }
     for (key, mut roots) in groups {
         if i.filter.unread_only {
             roots = roots.into_iter().filter_map(prune_unread).collect();
@@ -214,6 +386,9 @@ pub fn build(i: &BoardInput) -> Board {
             key,
             title,
             light,
+            stats: GroupStats::of(&roots),
+            user: None,
+            collapsed: false,
             roots,
         });
     }

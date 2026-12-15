@@ -15,18 +15,35 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-tokio = { workspace = true, features = ["sync"] }
-wasmtime = { version = "51", default-features = false, features = ["cranelift", "component-model", "runtime", "std", "parallel-compilation"], optional = true }
+tokio = { workspace = true, features = ["sync", "rt"] }
+wasmtime = { version = "51", default-features = false, features = ["component-model", "runtime", "std"], optional = true }
+url = "2"
+reqwest = { workspace = true, features = ["blocking"], optional = true }
+neil-tls = { workspace = true, optional = true }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [features]
+## Runtime only (decision D4): no Cranelift, `.cwasm` only. Enable `compile` for the
+## `neil-plugin-compile` helper and the host tests (`--features compile`).
 default = ["runtime"]
-## The wasmtime runtime. Without it the manifest, registry and CLI still work, but
-## nothing is loaded or run.
-runtime = ["dep:wasmtime", "dep:wasmtime-wasi"]
+## The wasmtime runtime. Without it the manifest, registry, broker policy and CLI still
+## work, but nothing is loaded or run. Runs precompiled components (`plugin.cwasm`,
+## written by `neil-plugin-compile`); it has no compiler, so it cannot JIT a `.wasm`.
+runtime = ["dep:wasmtime", "dep:wasmtime-wasi", "http"]
+## Real HTTPS for the plugin HTTP broker (reqwest + rustls). Without it the broker still
+## enforces policy but has no network transport.
+http = ["dep:reqwest", "dep:neil-tls"]
+## Cranelift: compile `.wasm` components to native code (the `neil-plugin-compile`
+## helper and tests). Adds several MB; neil itself does not need it at run time.
+compile = ["runtime", "wasmtime/cranelift", "wasmtime/parallel-compilation"]
+
+[[bin]]
+name = "neil-plugin-compile"
+path = "src/bin/neil-plugin-compile.rs"
+required-features = ["compile"]
 
 [dev-dependencies]
 tempfile.workspace = true

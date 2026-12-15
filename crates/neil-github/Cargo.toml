@@ -10,9 +10,11 @@ workspace = true
 [dependencies]
 neil-core.workspace = true
 neil-runner.workspace = true
+neil-storage.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+time.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt","macros"] }

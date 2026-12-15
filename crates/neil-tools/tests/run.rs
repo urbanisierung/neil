@@ -1,7 +1,7 @@
 #![cfg(unix)]
 use neil_tools::{
-    EnvRef, SecretSource, ToolDef, ToolEnv,
-    run::{health, invoke},
+    EnvRef, SecretSource, ToolDef, ToolEnv, ToolOutput,
+    run::{health as health_once, invoke as invoke_once},
 };
 use zeroize::Zeroizing;
 
@@ -13,6 +13,38 @@ impl SecretSource for Fake {
             _ => Err("missing".into()),
         }
     }
+}
+
+// ETXTBSY: a parallel test can fork while another test's freshly written
+// script still has its write fd open, so exec fails with "Text file busy".
+// That race is in the test harness, not the code under test: retry it.
+async fn invoke(
+    t: &ToolDef,
+    args: &[String],
+    p: Option<&str>,
+    s: &dyn SecretSource,
+) -> Result<ToolOutput, String> {
+    for _ in 0..20 {
+        match invoke_once(t, args, p, s).await {
+            Err(e) if e.contains("Text file busy") => {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await
+            }
+            r => return r,
+        }
+    }
+    invoke_once(t, args, p, s).await
+}
+
+async fn health(t: &ToolDef, p: Option<&str>, s: &dyn SecretSource) -> Result<ToolOutput, String> {
+    for _ in 0..20 {
+        match health_once(t, p, s).await {
+            Err(e) if e.contains("Text file busy") => {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await
+            }
+            r => return r,
+        }
+    }
+    health_once(t, p, s).await
 }
 
 fn sh(script: &str) -> ToolDef {

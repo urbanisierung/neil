@@ -4,6 +4,7 @@
 //! [`Preview::confirm`] (the user repeats the code) or [`Preview::confirm_auto`] (an
 //! explicit per-workflow opt-in) yields a [`Confirmed`], and a [`Confirmed`] is the only
 //! thing [`crate::AnuApi::publish`] accepts. Nothing posts by accident.
+use neil_core::sort::Gather;
 use neil_runner::Redactor;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -324,7 +325,7 @@ impl Draft {
         let headline = r(&self.headline);
         let mut summary = r(&self.summary);
         let fields: BTreeMap<String, String> =
-            self.fields.iter().map(|(k, v)| (k.clone(), r(v))).collect();
+            self.fields.iter().map(|(k, v)| (k.clone(), r(v))).gather();
         if summary.is_empty() {
             summary = headline.clone();
         }

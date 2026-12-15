@@ -123,7 +123,6 @@ reachable from it.
 
 `neil demo` shows the feature on the scripted adapter: the "Dark mode for settings" session
 has a failing UI test with three findings and a screenshot
-(`docs/screenshots/58-narro-result.png`, `59-narro-prompt.png`).
 
 **Profiles.** `[profiles.<name>] narro_hosts = ["localhost"]` limits checks for that
 profile's sessions to those hosts of the global `allowed_hosts` (intersection). `[]` turns

@@ -1,0 +1,33 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "kind": "Pod",
+            "metadata": { "name": "widgets-api-7d9f8b6c5-x2k4p", "namespace": "demo" },
+            "status": {
+                "phase": "Running",
+                "containerStatuses": [
+                    { "name": "api", "ready": true, "restartCount": 0, "state": { "running": {} } }
+                ]
+            }
+        },
+        {
+            "kind": "Pod",
+            "metadata": { "name": "widgets-worker-6b7c8d9f-p4r5s", "namespace": "demo" },
+            "status": {
+                "phase": "Running",
+                "containerStatuses": [
+                    { "name": "worker", "ready": false, "restartCount": 4,
+                      "state": { "waiting": { "reason": "CrashLoopBackOff" } } }
+                ]
+            }
+        },
+        {
+            "kind": "Pod",
+            "metadata": { "name": "widgets-db-0", "namespace": "demo" },
+            "status": { "phase": "Pending" }
+        }
+    ],
+    "kind": "List",
+    "metadata": { "resourceVersion": "" }
+}

@@ -1,0 +1,6 @@
+[
+  {"id": 1, "title": "widgets: flaky export test", "url": "https://tracker.example/acme/widgets/1", "state": "open"},
+  {"id": 2, "title": "widgets: update docs for v2", "url": "https://tracker.example/acme/widgets/2", "state": "waiting"},
+  {"id": 3, "title": "widgets: crash on empty input", "url": "https://tracker.example/acme/widgets/3", "state": "open"},
+  {"id": 4, "title": "widgets: add dark theme", "url": "https://tracker.example/acme/widgets/4", "state": "done"}
+]

@@ -1,6 +1,7 @@
 //! Hot paths of the terminal engine: feed, screen reads, HTML, probe / decision locate.
 use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
 use neil_vt::decision::extract_vt;
+use neil_vt::shellmarks::Scanner;
 use neil_vt::{HtmlOpts, ProbePatterns, Size, Vt100Engine, VtEngine, probe, render_html};
 
 const FIXTURES: &[&str] = &[
@@ -67,6 +68,27 @@ fn feed(c: &mut Criterion) {
     g.finish();
 }
 
+/// ~1 MiB of log output with a few shell marks, scanned in 4 KiB chunks.
+fn shellmarks(c: &mut Criterion) {
+    let mut data = log_bytes(512 * 1024);
+    data.extend_from_slice(b"\x1b]633;P;Cwd=/w;tok\x07\x1b]633;E;make test;tok\x07");
+    data.extend_from_slice(&log_bytes(512 * 1024));
+    data.extend_from_slice(b"\x1b]633;D;0;tok\x07");
+    let mut g = c.benchmark_group("vt/shellmarks");
+    g.throughput(Throughput::Bytes(data.len() as u64));
+    g.bench_function("scan_1MiB", |b| {
+        b.iter(|| {
+            let mut s = Scanner::new("tok");
+            let mut out = Vec::new();
+            for ch in black_box(&data).chunks(4096) {
+                s.feed(ch, &mut out);
+            }
+            out
+        })
+    });
+    g.finish();
+}
+
 fn reads(c: &mut Criterion) {
     let e = engine_with(&log_bytes(2 * 1024 * 1024), 50, 200);
     let mut g = c.benchmark_group("vt/read_50x200_with_scrollback");
@@ -112,5 +134,5 @@ fn decisions(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, feed, reads, decisions);
+criterion_group!(benches, feed, shellmarks, reads, decisions);
 criterion_main!(benches);

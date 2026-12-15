@@ -88,7 +88,8 @@ impl Orchestrator {
         if via != Surface::Local {
             return Err(OrchError::Denied("browser checks are local only"));
         }
-        let Some(cfg) = self.d.cfg.integrations.narro.as_ref().filter(|n| n.enabled) else {
+        let all = self.cfg();
+        let Some(cfg) = all.integrations.narro.as_ref().filter(|n| n.enabled) else {
             return Err(OrchError::Denied(
                 "the Narro integration is off (integrations.narro)",
             ));
@@ -98,7 +99,7 @@ impl Orchestrator {
         };
         let row = self.d.db.get_session(id)?;
         // A profile can narrow the hosts for its sessions (`profiles.<p>.narro_hosts`).
-        let allowed: Vec<String> = match neil_core::config::profile(&self.d.cfg, &row.profile)
+        let allowed: Vec<String> = match neil_core::config::profile(&all, &row.profile)
             .and_then(|p| p.narro_hosts.clone())
         {
             Some(only) => cfg

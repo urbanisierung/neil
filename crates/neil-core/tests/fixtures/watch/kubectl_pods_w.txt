@@ -1,0 +1,7 @@
+NAME                            READY   STATUS              RESTARTS     AGE
+widgets-api-7d9f8b6c5-x2k4p     1/1     Running             0            3h
+widgets-web-5c8d7f9b4-m8n2q     1/1     Running             0            3h
+widgets-worker-6b7c8d9f-p4r5s   0/1     ContainerCreating   0            5s
+widgets-worker-6b7c8d9f-p4r5s   0/1     Running             0            8s
+widgets-worker-6b7c8d9f-p4r5s   0/1     Error               0            12s
+widgets-worker-6b7c8d9f-p4r5s   0/1     CrashLoopBackOff    1 (3s ago)   15s

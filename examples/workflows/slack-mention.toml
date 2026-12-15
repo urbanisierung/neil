@@ -1,0 +1,20 @@
+# Desktop notification when someone mentions you in a watched Slack channel.
+# Needs a claude subscription with id "mentions" (docs/SUBSCRIPTIONS.md).
+name = "slack-mention"
+description = "Notify when a watched Slack channel mentions me"
+
+[inputs.text]
+description = "Who said what"
+default = ""
+
+[[trigger]]
+kind = "event"
+event = "claude.message"
+if = "event.sub == 'mentions' && event.mentions_me"
+inputs = { text = "${{ event.author }}: ${{ event.text }}" }
+
+[[step]]
+id = "tell"
+kind = "notify"
+title = "Slack mention"
+text = "${{ inputs.text }}"

@@ -1,7 +1,14 @@
 #!/bin/sh
 # Install the latest neil release (Linux / macOS).
 #
-#   curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh
+#   curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh
+#
+# Use the copy attached to a release (as above): it carries the release public key and is
+# itself signed (install.sh.minisig). The copy in the repository has no key and refuses.
+#
+# Options:
+#   --insecure-skip-signature  install without checking the minisign signature (NOT
+#                              recommended; only the sha256 from the same release is checked)
 #
 # Environment:
 #   NEIL_INSTALL_DIR   install directory (default: ~/.local/bin)
@@ -11,11 +18,15 @@
 #   NEIL_TARGET        override the detected target triple (testing)
 #   NEIL_INSTALL_ALLOW_FILE_URLS=1  also accept file:// URLs (tests only)
 #
-# The archive is verified against its published .sha256 before anything is
-# installed; a mismatch aborts. Nothing downloaded is ever executed.
+# The archive is verified against its published .sha256 and its minisign signature
+# (<archive>.minisig, checked with `minisign` and the key below) before anything is
+# installed; any failure aborts. Without `minisign` on PATH the install is refused unless
+# --insecure-skip-signature is given. Nothing downloaded is ever executed.
 set -eu
 
 REPO="urbanisierung/neil"
+# Stamped by release-build.yml from crates/neil-update/release-key.pub.
+PUBKEY='@NEIL_RELEASE_PUBKEY@'
 API_URL="${NEIL_API_URL:-https://api.github.com/repos/$REPO/releases/latest}"
 DOWNLOAD_URL="${NEIL_DOWNLOAD_URL:-https://github.com/$REPO/releases/download}"
 INSTALL_DIR="${NEIL_INSTALL_DIR:-$HOME/.local/bin}"
@@ -70,7 +81,45 @@ detect_target() {
   esac
 }
 
+warn_loud() {
+  say "##################################################################"
+  say "WARNING: $*"
+  say "##################################################################"
+}
+
+# Usable key, or empty when this copy is unstamped or still has the placeholder.
+release_key() {
+  case "$PUBKEY" in
+    @*@ | PLACEHOLDER* | '') echo '' ;;
+    *) echo "$PUBKEY" ;;
+  esac
+}
+
+verify_signature() { # file name
+  if [ "$skip_sig" = 1 ]; then
+    warn_loud "--insecure-skip-signature: NOT verifying the release signature of $2. Anyone able to change the release assets can run code on this machine."
+    return 0
+  fi
+  key="$(release_key)"
+  [ -n "$key" ] || die "this installer has no release signing key. Use the copy attached to the release: https://github.com/$REPO/releases/latest/download/install.sh (or pass --insecure-skip-signature, not recommended)"
+  command -v minisign >/dev/null 2>&1 || die "'minisign' is required to verify the release signature (https://jedisct1.github.io/minisign/; e.g. 'brew install minisign' or 'apt install minisign'). To install without the check pass --insecure-skip-signature (not recommended)."
+  fetch "$DOWNLOAD_URL/$tag/$2.minisig" "$1.minisig"
+  minisign -V -q -P "$key" -m "$1" -x "$1.minisig" >/dev/null 2>&1 || die "signature verification failed for $2"
+  # The trusted comment is covered by the signature: it must name this very file, so a
+  # signature for another target or version is refused.
+  awk -v want="file:$2" '/^trusted comment:/ { for (i = 3; i <= NF; i++) if ($i == want) ok = 1 } END { exit !ok }' "$1.minisig" \
+    || die "signature is for another file than $2"
+  say "signature ok"
+}
+
 main() {
+  skip_sig=0
+  for a in "$@"; do
+    case "$a" in
+      --insecure-skip-signature) skip_sig=1 ;;
+      *) die "unknown option: $a" ;;
+    esac
+  done
   need curl
   need tar
   need uname
@@ -101,11 +150,14 @@ main() {
   [ ${#expected} -eq 64 ] || die "malformed checksum file"
   [ "$expected" = "$actual" ] || die "checksum mismatch for $asset (expected $expected, got $actual)"
   say "checksum ok"
+  verify_signature "$tmp/$asset" "$asset"
 
+  # release-build packages neil-<version>-<target>/neil (plus README.md) in the archive.
+  entry="neil-$version-$target/neil"
   mkdir -p "$tmp/x"
-  tar -xzf "$tmp/$asset" -C "$tmp/x"
-  bin="$(find "$tmp/x" -type f -name neil | head -n 1)"
-  [ -n "$bin" ] || die "archive does not contain a neil binary"
+  tar -xzf "$tmp/$asset" -C "$tmp/x" "$entry" 2>/dev/null || die "archive does not contain $entry"
+  bin="$tmp/x/$entry"
+  [ -f "$bin" ] || die "archive does not contain $entry"
 
   mkdir -p "$INSTALL_DIR"
   # Copy then rename: atomic, and safe while an old neil is running.

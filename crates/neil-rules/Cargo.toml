@@ -22,3 +22,7 @@ proptest.workspace = true
 [[bench]]
 name = "rules"
 harness = false
+
+[[bench]]
+name = "budgets"
+harness = false

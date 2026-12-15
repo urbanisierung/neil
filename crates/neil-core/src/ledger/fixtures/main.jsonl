@@ -1,0 +1,7 @@
+{"type":"user","timestamp":"2026-03-01T10:00:00.000Z","version":"2.0.1","message":{"role":"user","content":"SECRET PROMPT"}}
+{"type":"assistant","timestamp":"2026-03-01T10:00:01.000Z","version":"2.0.1","isSidechain":false,"message":{"id":"msg_1","model":"claude-opus-5-5","content":[{"type":"text","text":"SECRET REPLY"}],"usage":{"input_tokens":1,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
+{"type":"assistant","timestamp":"2026-03-01T10:00:02.000Z","version":"2.0.1","message":{"id":"msg_1","model":"claude-opus-5-5","content":[{"type":"tool_use","name":"x"}],"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":30,"ephemeral_1h_input_tokens":10}}}}
+{"type":"assistant","timestamp":"2026-03-01T10:00:03.000Z","version":"2.0.1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":7,"cache_read_input_tokens":100,"cache_creation_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":30,"ephemeral_1h_input_tokens":10}}}}
+{ this is not json
+{"type":"assistant","timestamp":"2026-03-01T11:00:00.000Z","version":"2.0.1","message":{"id":"msg_2","model":"claude-sonnet-5-5"}}
+{"type":"assistant","timestamp":"2026-03-02T11:00:00.000Z","version":"2.0.1","message":{"id":"msg_3","model":"claude-sonnet-5-5","usage":{"input_tokens":3,"output_tokens":4,"cache_creation_input_tokens":8}}}

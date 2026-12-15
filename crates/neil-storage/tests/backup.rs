@@ -254,7 +254,9 @@ fn restore_rejects_virtual_tables_generated_columns_and_expression_indexes() {
     let live = d.path().join("neil.db");
     let before = dump(&live);
     for (i, sql) in [
-        "CREATE VIRTUAL TABLE vt USING fts5(a);",
+        // The bundled SQLite has no FTS (LIBSQLITE3_FLAGS, .cargo/config.toml): write the
+        // virtual table row straight into the schema, as another SQLite build could.
+        "PRAGMA writable_schema = ON; INSERT INTO sqlite_schema VALUES ('table', 'vt', 'vt', 0, 'CREATE VIRTUAL TABLE vt USING fts5(a)'); PRAGMA writable_schema = OFF;",
         "CREATE TABLE g(a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) VIRTUAL);",
         "CREATE TABLE g(a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) STORED);",
         "CREATE INDEX ex ON t_extra(lower(v));",

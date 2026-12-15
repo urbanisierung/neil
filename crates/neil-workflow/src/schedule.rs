@@ -22,6 +22,8 @@ pub const GRACE_SECS: i64 = 120;
 /// Jitter above this is refused (it would blur the schedule itself).
 pub const MAX_JITTER_SECS: u64 = 3600;
 /// A cron with no match in this many days never fires (e.g. `0 0 30 2 *`).
+/// Per-host start delay is below this.
+pub const HOST_DELAY_SECS: u64 = 90;
 const SCAN_DAYS: u32 = 366 * 8;
 
 #[derive(Clone, Debug)]
@@ -38,6 +40,8 @@ pub struct Spec {
     end: Option<i64>,
     pub enabled: bool,
     jitter: u64,
+    /// Fixed delay (0..HOST_DELAY_SECS) from the `host` name; 0 without one.
+    host_delay: i64,
     pub missed: Missed,
     pub overlap: Overlap,
     pub max_runtime: Option<Duration>,
@@ -167,6 +171,13 @@ impl Spec {
                 errs.push("schedule jitter must be smaller than every".into());
             }
         }
+        let host_delay = match s.host.as_deref().map(str::trim) {
+            None | Some("") => 0,
+            Some(h) => {
+                let d = Sha256::digest(format!("host\0{h}").as_bytes());
+                (u64::from_le_bytes(d[..8].try_into().expect("8 bytes")) % HOST_DELAY_SECS) as i64
+            }
+        };
         for v in s.inputs.values() {
             if v.contains("${{") {
                 errs.push("schedule inputs are literal values (no templates)".into());
@@ -204,6 +215,7 @@ impl Spec {
             end,
             enabled: s.enabled,
             jitter,
+            host_delay,
             missed: s.missed,
             overlap: s.overlap,
             max_runtime,
@@ -245,8 +257,9 @@ impl Spec {
         }
     }
 
-    /// When the slot actually fires: the slot plus a delay fixed by (workflow, slot).
+    /// When the slot actually fires: the slot plus the host delay plus a delay fixed by (workflow, slot).
     pub fn fire_at(&self, workflow: &str, slot: i64) -> i64 {
+        let slot = slot + self.host_delay;
         if self.jitter == 0 {
             return slot;
         }
@@ -275,6 +288,17 @@ impl Spec {
                 )
             }
             When::Every { .. } => fmt_ts(t),
+        }
+    }
+
+    /// The rule in one phrase for a list: `cron 30 2 * * * Europe/Berlin` or `every 6h`
+    /// (the file's own words, see `[schedule]`).
+    pub fn rule(s: &Schedule) -> String {
+        let tz = s.timezone.as_deref().unwrap_or("");
+        match (&s.cron, &s.every) {
+            (Some(c), _) => format!("cron {c} {tz}").trim().to_string(),
+            (None, Some(e)) => format!("every {e}"),
+            _ => "scheduled".into(),
         }
     }
 

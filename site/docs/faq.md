@@ -8,7 +8,7 @@ No. The watchdog reads the terminal screen. It detects stalls, decision prompts 
 
 ## What does red mean?
 
-The session needs you. A decision prompt is pending, or checks failed. Red is the only loud colour. See the [traffic lights](desktop-app.md).
+The session needs you. A decision prompt is pending, or checks failed. Red is the only loud colour. See the [marks](terminal-ui.md#marks).
 
 ## Can Neil merge or force-push?
 
@@ -30,9 +30,9 @@ No. It binds to 127.0.0.1 only, and there is no setting to change that. It is bu
 
 Install scripts exist for Linux and macOS (shell) and Windows (PowerShell). See [Install and update](install.md).
 
-## Do I need the GUI?
+## Is there a window or an app?
 
-No. Without the `gui` feature, `neil` runs as a headless host. The GUI is a heavy build with pre-release dependencies, and it is experimental.
+No. Neil is a terminal UI: `neil` runs in the terminal you start it from. For an always-on host without a UI, run `neil --headless`.
 
 ## How do I use several Claude accounts?
 
@@ -44,7 +44,7 @@ Backup is documented under Backup when available. Your data lives in the `data_d
 
 ## Is Neil stable?
 
-No. It is pre-release software. The GUI build is experimental and the binaries are not signed yet.
+No. It is pre-release software. The binaries are not signed yet.
 
 ## Where do I find all config keys?
 

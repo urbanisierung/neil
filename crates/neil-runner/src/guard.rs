@@ -56,19 +56,7 @@ pub const MAX_LINE: usize = 4096;
 /// hyphen, Arabic letter mark, zero-width and direction marks, bidi embeddings / overrides /
 /// isolates, word joiner and invisible operators, BOM / zero-width no-break space, tags.
 fn is_format_char(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{E0000}'..='\u{E007F}'
-    )
+    neil_core::text::is_invisible(c)
 }
 
 /// Free-text line → bytes: no control or invisible format characters, ≤ 4 KiB, single
@@ -86,6 +74,41 @@ pub fn sanitize_line(s: &str) -> Result<Vec<u8>, GuardError> {
         return Err(GuardError::Invalid("invisible format character".into()));
     }
     let mut v = s.as_bytes().to_vec();
+    v.push(b'\r');
+    Ok(v)
+}
+
+/// Most bytes of a multi-line block ([`sanitize_block`]).
+pub const MAX_BLOCK: usize = 16 * 1024;
+/// Bracketed paste start / end (xterm). The terminal app takes the bytes between them as one
+/// paste: line breaks inside do not submit.
+pub const PASTE_START: &[u8] = b"\x1b[200~";
+pub const PASTE_END: &[u8] = b"\x1b[201~";
+
+/// Multi-line mode of [`sanitize_line`], for a result returned to a cloud session (gate verb
+/// `SendCloud`). Line breaks (`\n`, `\r\n`) and tabs are kept, every other control (ESC included,
+/// so the text cannot end the paste early) and invisible format character is refused. ≤
+/// [`MAX_BLOCK`] bytes, not blank. Output: bracketed paste of the text, then one `\r`.
+pub fn sanitize_block(s: &str) -> Result<Vec<u8>, GuardError> {
+    let s = s.replace("\r\n", "\n");
+    let s = s.trim_end_matches('\n');
+    if s.trim().is_empty() {
+        return Err(GuardError::Invalid("empty text".into()));
+    }
+    if s.len() > MAX_BLOCK {
+        return Err(GuardError::Invalid("text too long".into()));
+    }
+    if s.chars().any(|c| {
+        (c.is_control() && !matches!(c, '\n' | '\t')) || matches!(c, '\u{2028}' | '\u{2029}')
+    }) {
+        return Err(GuardError::Invalid("control character".into()));
+    }
+    if s.chars().any(is_format_char) {
+        return Err(GuardError::Invalid("invisible format character".into()));
+    }
+    let mut v = PASTE_START.to_vec();
+    v.extend_from_slice(s.as_bytes());
+    v.extend_from_slice(PASTE_END);
     v.push(b'\r');
     Ok(v)
 }

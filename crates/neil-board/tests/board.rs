@@ -22,7 +22,8 @@ fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
             light,
             age_secs: 10,
             unread: 1,
-            context_pct: None,
+            context: None,
+            blocked_children: 0,
         },
         parent: parent.map(id),
         title: i.into(),
@@ -33,12 +34,22 @@ fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
         profile: "default".into(),
         cloud_session_id: None,
         location: Default::default(),
+        agent: Default::default(),
+        discovered: false,
+        subagents: vec![],
+        branch: None,
+        status_child: false,
+        last_change: 0,
+        last_seen: None,
         work_dir: None,
+        checkout: None,
+        clone_plan: None,
     }
 }
 fn run(c: &Config, rank: &LightRank, s: &[SessionView], now: i64, f: BoardFilter) -> Board {
     build(&BoardInput {
         cfg: c,
+        user_groups: &[],
         rank,
         sessions: s,
         now,
@@ -240,4 +251,106 @@ fn groups_by_profile() {
     assert_eq!(b.groups[2].title, "work");
     // A child stays under its parent, whatever group it would have had.
     assert_eq!(b.groups[2].roots[0].children[0].id, id("b"));
+}
+
+#[test]
+fn discovered_flag_reaches_tree_nodes() {
+    let mut kid = sv("b", Some("a"), "x/1", Light::Green);
+    kid.discovered = true;
+    let b = def(&cfg(), &[sv("a", None, "x/1", Light::Grey), kid]);
+    let r = &b.groups[0].roots[0];
+    assert!(!r.discovered);
+    assert!(r.children[0].discovered);
+}
+
+#[test]
+fn user_groups_come_first_keep_order_and_aggregate() {
+    let s = [
+        sv("a", None, "x/1", Light::Green),
+        sv("b", Some("a"), "x/1", Light::Red),
+        sv("c", None, "y/2", Light::Grey),
+        sv("d", None, "y/2", Light::Green),
+    ];
+    let ug = [
+        UserGroup {
+            id: 7,
+            title: "Epic".into(),
+            members: vec![id("c"), id("b")],
+            ..Default::default()
+        },
+        UserGroup {
+            id: 9,
+            title: "Empty".into(),
+            ..Default::default()
+        },
+    ];
+    let b = build(&BoardInput {
+        cfg: &cfg(),
+        user_groups: &ug,
+        rank: &LightRank::default_rank(),
+        sessions: &s,
+        now: 0,
+        filter: BoardFilter::default(),
+    });
+    let keys: Vec<_> = b.groups.iter().map(|g| g.key.as_str()).collect();
+    assert_eq!(keys, ["u:7", "u:9", "x/1", "y/2"]);
+    // Dragged order, not urgency; a grouped child leaves its parent.
+    let e = &b.groups[0];
+    assert_eq!(
+        e.roots.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+        [id("c"), id("b")]
+    );
+    assert_eq!(e.user, Some(7));
+    assert_eq!(e.light, Light::Red);
+    assert_eq!(
+        e.stats,
+        GroupStats {
+            sessions: 2,
+            needs: 1,
+            working: 0,
+            done: 1
+        }
+    );
+    assert!(b.groups[1].roots.is_empty());
+    assert!(b.groups[2].roots[0].children.is_empty());
+    assert_eq!(b.groups[3].stats.working, 1);
+}
+
+#[test]
+fn a_project_tag_wins_over_the_repository_match_when_the_project_is_declared() {
+    use neil_core::config::ProjectEntry;
+    let entry = |name: &str, repo: &str| ProjectEntry {
+        name: name.into(),
+        url: "https://claude.ai/code/proj_acme_widgets".into(),
+        repos: vec![repo.into()],
+        dirs: vec![],
+    };
+    let mut c = cfg();
+    c.project = vec![
+        entry("Widgets", "acme/widgets"),
+        entry("Gadgets", "acme/gadgets"),
+    ];
+    let mut tagged = sv("a", None, "acme/widgets", Light::Green);
+    tagged.overlay.project = Some("gadgets".into());
+    let mut gone = sv("b", None, "acme/widgets", Light::Green);
+    gone.overlay.project = Some("Removed".into());
+    let mut tagged_no_repo = sv("c", None, "acme/other", Light::Green);
+    tagged_no_repo.overlay.project = Some("Widgets".into());
+    let plain = sv("d", None, "acme/other", Light::Green);
+    let b = def(&c, &[tagged, gone, tagged_no_repo, plain]);
+    let of = |i: &str| {
+        b.groups
+            .iter()
+            .flat_map(|g| &g.roots)
+            .find(|n| n.id == id(i))
+            .map(|n| n.project.clone())
+    };
+    assert_eq!(of("a"), Some(Some("Gadgets".into())));
+    assert_eq!(
+        of("b"),
+        Some(Some("Widgets".into())),
+        "an undeclared tag falls back"
+    );
+    assert_eq!(of("c"), Some(Some("Widgets".into())));
+    assert_eq!(of("d"), Some(None));
 }

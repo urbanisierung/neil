@@ -80,6 +80,7 @@ fn prefs_round_trip_and_hold_nothing_but_three_fixed_words() {
             light_theme: bits & 1 != 0,
             stable: bits & 2 != 0,
             advance: bits & 4 != 0,
+            ..Default::default()
         };
         prefs::save(&d, p).unwrap();
         assert_eq!(prefs::load(&d), p);
@@ -111,6 +112,10 @@ fn prefs_load_is_fail_safe() {
         "theme = \"light\"\npath = \"/etc/passwd\"\n",
         "\u{0}\u{1}\u{2}",
         "auto_advance = yes\n",
+        "open_groups = [1, x]\n",
+        "open_groups = [-1]\n",
+        "open_groups = 1\n",
+        "open_groups = []\nopen_groups = []\n",
     ] {
         std::fs::write(&f, bad).unwrap();
         assert_eq!(prefs::load(&d), Prefs::default(), "{bad:?}");
@@ -158,8 +163,6 @@ fn prefs_follow_the_state_and_are_written_only_on_change() {
     let mut fresh = UiState::default();
     prefs::load(&d).apply(&mut fresh);
     assert!(fresh.light_theme && fresh.stable && fresh.advance);
-    // zoom is not restored: the renderer could not follow it
-    assert_eq!(fresh.zoom, zoom::Zoom::default());
     // a failing disk is reported once, not every tick
     let gone = d.join("gone");
     let mut last = Prefs::default();
@@ -191,7 +194,7 @@ fn help_is_grouped_and_lists_everything_the_old_reference_listed() {
     let titles: Vec<_> = secs.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(
         &titles[..5],
-        ["Triage", "Session", "Fleet", "View", "Terminal"]
+        ["Triage", "Session", "Sessions", "View", "Terminal"]
     );
     let all: Vec<_> = secs.iter().flat_map(|s| &s.hints).collect();
     for old in view::help_sections(&km, &c).iter().flat_map(|s| &s.hints) {
@@ -250,7 +253,7 @@ fn help_pages_fit_the_window_and_cover_every_entry_once() {
 #[test]
 fn help_search_filters_by_key_or_label() {
     let (c, km) = (cfg(), Keymap::defaults());
-    let v = help::view(&km, &c, "zoom", 0, 520.0);
+    let v = help::view(&km, &c, "theme", 0, 520.0);
     assert_eq!(v.matches, 1);
     assert!(v.empty.is_none() && v.pages == 1 && v.marker.is_none());
     let v = help::view(&km, &c, "CTRL+", 0, 520.0);
@@ -299,6 +302,10 @@ fn behind_help_only_close_and_page_resolve_and_text_is_the_query() {
                     None => {}
                     Some(Cancel | ToggleHelp) if !repeat => {}
                     Some(InspScroll(_) | ScrollTerm(_)) => {}
+                    // Tab: the overlay's other tab.
+                    Some(OpenCapabilities) if k == "Tab" && !ctrl && !shift && !repeat => {}
+                    // Go to a view: everywhere, overlays included (plan 3 §3.1).
+                    Some(GoView(_)) if ctrl && !repeat => {}
                     o => panic!("{k:?} ctrl={ctrl} shift={shift} repeat={repeat} → {o:?}"),
                 }
             }
@@ -321,7 +328,14 @@ fn behind_help_only_close_and_page_resolve_and_text_is_the_query() {
     assert_eq!(st.selected, sel);
     assert!(matches!(st.mode, Mode::Normal) && st.help);
     type_text(&mut st, &"z".repeat(100));
-    assert_eq!(st.help_query, "ynax1", "over the limit: refused whole");
+    assert_eq!(
+        st.help_query.chars().count(),
+        neil_ui::help::MAX_QUERY,
+        "over the limit: cut at the limit"
+    );
+    backspace(&mut st);
+    assert_eq!(st.help_query.chars().count(), neil_ui::help::MAX_QUERY - 1);
+    st.help_query = "ynax1".into();
     backspace(&mut st);
     assert_eq!(st.help_query, "ynax");
 
@@ -404,7 +418,7 @@ fn wizard_says_inline_what_is_wrong_and_enter_refuses_in_words() {
     );
     assert!(reduce(&mut st, Submit, &ctx!(c, v)).is_empty());
     assert!(matches!(st.mode, Mode::Wizard));
-    st.input = "x".repeat(wizard::MAX_TEXT + 1);
+    st.input = "x".repeat(wizard::MAX_TEXT + 1).into();
     assert!(matches!(
         wizard::check_state(&st, &c),
         InputCheck::TooLong { .. }
@@ -439,7 +453,7 @@ fn follow_up_prefills_a_visible_editable_note_on_the_same_spawn_path() {
     assert!(!note.chars().any(char::is_control));
     assert!(note.chars().count() <= next_steps::NOTE_CHARS + 2);
     // what is shown is what is sent
-    let shown = view::prompt_view(&st, &c).unwrap().buf;
+    let shown = wizard::prompt(&st, &c).unwrap().buf;
     assert_eq!(shown, note);
     type_text(&mut st, "tidy up");
     match &reduce(&mut st, Submit, &ctx!(c, v))[..] {
@@ -510,6 +524,28 @@ fn prefs_save_never_writes_through_a_planted_temp_symlink() {
 }
 
 #[test]
+fn prefs_keep_open_rail_groups_as_numbers_only() {
+    let d = tmp("open");
+    let st = neil_ui::UiState {
+        rail_kept: (1..=40u64).map(|i| i * 1_000_000_007).collect(),
+        ..Default::default()
+    };
+    let p = Prefs::of(&st);
+    assert_eq!(usize::from(p.open_n), prefs::MAX_OPEN, "capped");
+    prefs::save(&d, p).unwrap();
+    let text = std::fs::read_to_string(d.join(prefs::FILE)).unwrap();
+    assert!(text.ends_with("]\n") && text.contains("open_groups = [1000000007, "));
+    assert!((text.len() as u64) < prefs::MAX_BYTES);
+    let back = prefs::load(&d);
+    assert_eq!(back, p);
+    let mut st2 = neil_ui::UiState::default();
+    back.apply(&mut st2);
+    assert_eq!(st2.rail_kept.len(), prefs::MAX_OPEN);
+    assert!(st2.rail_kept.is_subset(&st.rail_kept));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn prefs_change_bookkeeping_fires_once_per_change() {
     let mut last = Prefs::default();
     assert!(!prefs::changed(&mut last, Prefs::default()));
@@ -545,7 +581,7 @@ fn the_untouched_follow_up_note_is_not_a_task() {
     assert!(!note.is_empty());
     assert_eq!(wizard::inline_problem(&st, &c), None, "quiet until Enter");
     for extra in ["", "  "] {
-        st.input = format!("{note}{extra}");
+        st.input = format!("{note}{extra}").into();
         assert!(reduce(&mut st, Submit, &ctx!(c, v)).is_empty(), "no spawn");
         assert_eq!(
             st.toast.as_ref().unwrap().text,
@@ -568,7 +604,7 @@ fn the_untouched_follow_up_note_is_not_a_task() {
     open_wizard(&mut st, &c, &v);
     reduce(&mut st, Submit, &ctx!(c, v));
     reduce(&mut st, Submit, &ctx!(c, v));
-    st.input = note.trim().to_string();
+    st.input = note.trim().into();
     assert!(matches!(
         &reduce(&mut st, Submit, &ctx!(c, v))[..],
         [Cmd::Spawn(_)]

@@ -13,7 +13,11 @@ fn facts(i: usize, state: &str) -> SessionFacts {
         light: Light::Green,
         age_secs: (i as u64 * 37) % 4000,
         unread: (i % 4) as u32,
-        context_pct: Some((i % 100) as u8),
+        context: Some(neil_rules::ContextUsage {
+            percent: (i % 100) as u8,
+            is_estimate: false,
+        }),
+        blocked_children: 0,
     }
 }
 
@@ -28,10 +32,19 @@ fn ev(id: i64, kind: &str) -> Event {
 }
 
 fn rules(c: &mut Criterion) {
-    let cfg = load_str(include_str!("../../../examples/neil.toml")).unwrap();
+    // Fixed fixture (a copy of the example config): doc edits to examples/ must not move numbers.
+    let cfg = load_str(include_str!("fixtures/neil.toml")).unwrap();
     let r = Rules::compile(&cfg).unwrap();
+    // Every expression is in the compile cache: what a reload costs.
     c.bench_function("rules/compile_example_config", |b| {
         b.iter(|| black_box(Rules::compile(&cfg).unwrap()))
+    });
+    // The cache is emptied first: what the first compile costs (parsing every expression).
+    c.bench_function("rules/compile_example_config_cold", |b| {
+        b.iter(|| {
+            neil_rules::clear_compile_cache();
+            black_box(Rules::compile(&cfg).unwrap())
+        })
     });
     let f = facts(1, "working");
     let e = ev(1, "vt.decision");

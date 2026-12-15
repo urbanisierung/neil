@@ -18,6 +18,10 @@ neil tools preview         # the exact Claude config a new session gets (no secr
 neil tools remove kctl
 ```
 
+The hub does the same: `Ctrl+P` → "Tools: add a tool" (or `a` on the CLI tools row of the
+integrations hub) is a form with these flags as fields, and `neil connect tools --set name=…
+--set bin=… --set purpose=…` is its scripted form; all three write the same entry.
+
 The registry is `tools.toml` in `$NEIL_TOOLS_FILE`, else `$XDG_CONFIG_HOME/neil/` (`~/.config/neil/`,
 `%APPDATA%\neil\` on Windows); `--file` overrides. It is separate from `neil.toml` and holds no
 secret values.

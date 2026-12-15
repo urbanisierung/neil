@@ -1,0 +1,28 @@
+name = "buildkite"
+version = "0.1.0"
+description = "Buildkite connector: finished builds that failed or passed, as Feed events."
+api = 2
+component = "plugin.wasm"
+capabilities = ["http", "poll", "emit-events"]
+
+[http]
+hosts = ["api.buildkite.com"]
+
+[[secret]]
+name = "buildkite"
+header = "Authorization"
+keychain = "buildkite-api-token"
+prefix = "Bearer "
+
+[poll]
+every_secs = 120
+
+[[emits]]
+kind = "buildkite.run_failed"
+label = "Build failed"
+url_field = "url"
+
+[[emits]]
+kind = "buildkite.run_passed"
+label = "Build passed"
+url_field = "url"

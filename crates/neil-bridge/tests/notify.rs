@@ -67,6 +67,20 @@ fn global_and_kind_switches() {
 }
 
 #[test]
+fn set_cfg_applies_to_the_next_send() {
+    let (n, _) = nf(NotifyCfg::default());
+    assert_eq!(skipped(&n, &req(NotifyKind::SessionDone), ctx(0)), None);
+    let mut off = NotifyCfg::default();
+    off.enabled = false;
+    n.set_cfg(off.clone());
+    assert_eq!(*n.cfg(), off);
+    assert_eq!(
+        skipped(&n, &req(NotifyKind::SessionDone), ctx(100)),
+        Some(NotifySkip::Disabled)
+    );
+}
+
+#[test]
 fn test_kind_bypasses_policy() {
     let mut c = NotifyCfg::default();
     c.enabled = false;
@@ -173,7 +187,7 @@ fn sound_resolution_and_urgency() {
     assert_eq!(
         nf(NotifyCfg::default())
             .0
-            .decide(&req(NotifyKind::SlackReply), ctx(0))
+            .decide(&req(NotifyKind::WorkflowDone), ctx(0))
             .unwrap()
             .sound,
         Sound::Default
@@ -231,4 +245,132 @@ fn rule_to_kind() {
 fn global_send_without_install_is_unsupported() {
     // Not installed in this test binary.
     assert!(send_notification(&req(NotifyKind::Test)).is_err());
+}
+
+/// Fails the first `fail` shows, then records like `Rec`.
+#[derive(Default)]
+struct Flaky {
+    fail: Mutex<u32>,
+    shown: Mutex<Vec<Toast>>,
+}
+impl ToastBackend for Flaky {
+    fn show(&self, t: &Toast, _: Box<dyn FnOnce() + Send>) -> Result<(), neil_bridge::BridgeError> {
+        let mut f = self.fail.lock().unwrap();
+        if *f > 0 {
+            *f -= 1;
+            return Err(neil_bridge::BridgeError::Transport("no D-Bus".into()));
+        }
+        self.shown.lock().unwrap().push(t.clone());
+        Ok(())
+    }
+}
+
+#[test]
+fn failed_show_does_not_consume_dedupe_or_rate_budget() {
+    let mut c = NotifyCfg::default();
+    c.dedupe_secs = 30;
+    c.max_per_minute = 1;
+    let b = Arc::new(Flaky {
+        fail: Mutex::new(2),
+        ..Default::default()
+    });
+    let n = Notifier::new(c, Redactor::default(), b.clone());
+    let r = req(NotifyKind::SessionDone);
+    assert!(n.send_with(&r, ctx(100), Box::new(|| {})).is_err());
+    let other = NotifyRequest::new(NotifyKind::SessionDone, "other", "x");
+    assert!(n.send_with(&other, ctx(101), Box::new(|| {})).is_err());
+    // Neither failure counts: the same notification is not a duplicate, and the
+    // rate budget (1 per minute) is still free.
+    assert_eq!(skipped(&n, &r, ctx(102)), None);
+    assert_eq!(b.shown.lock().unwrap().len(), 1);
+    // A shown one does count.
+    assert_eq!(skipped(&n, &r, ctx(103)), Some(NotifySkip::Duplicate));
+    assert_eq!(skipped(&n, &other, ctx(104)), Some(NotifySkip::RateLimited));
+}
+
+#[test]
+fn kinds_match_the_config_list() {
+    let names: Vec<_> = NotifyKind::ALL.iter().map(|k| k.as_str()).collect();
+    assert_eq!(names, neil_core::config::NOTIFY_KINDS);
+    assert_eq!(
+        NotifyKind::parse("budget_warn"),
+        Some(NotifyKind::BudgetWarn)
+    );
+    assert_eq!(NotifyKind::parse("limit_hit"), Some(NotifyKind::LimitHit));
+    assert_eq!(NotifyKind::LimitReset.as_str(), "limit_reset");
+}
+
+#[test]
+fn per_repo_and_per_session_mute() {
+    let muted_session = neil_core::ids::SessionId::new();
+    let mut c = NotifyCfg::default();
+    c.mute_repos = vec!["Acme/Api".into()];
+    c.mute_sessions = vec![muted_session.to_string()];
+    let (n, b) = nf(c);
+    let in_repo = |repo: &str| req(NotifyKind::QuestionWaiting).repo(repo);
+    // config: a muted repo (slugs compare without case), a muted session
+    assert_eq!(
+        skipped(&n, &in_repo("acme/api"), ctx(0)),
+        Some(NotifySkip::RepoMuted)
+    );
+    assert_eq!(
+        skipped(
+            &n,
+            &req(NotifyKind::QuestionWaiting).session(muted_session),
+            ctx(0)
+        ),
+        Some(NotifySkip::SessionMuted)
+    );
+    // the session's own mute mark (stored overlay), whatever the config says
+    assert_eq!(
+        skipped(&n, &in_repo("acme/web").muted(true), ctx(0)),
+        Some(NotifySkip::SessionMuted)
+    );
+    // runtime: a repo muted until restart, and unmuted again
+    neil_core::notify_rt::set_repo_muted("Acme/Runtime-Demo", true);
+    assert_eq!(
+        skipped(&n, &in_repo("acme/runtime-demo"), ctx(0)),
+        Some(NotifySkip::RepoMuted)
+    );
+    neil_core::notify_rt::set_repo_muted("acme/runtime-demo", false);
+    assert_eq!(skipped(&n, &in_repo("acme/runtime-demo"), ctx(0)), None);
+    // another repo and session are shown; the existing dedupe still applies
+    let other = req(NotifyKind::QuestionWaiting)
+        .repo("acme/web")
+        .session(neil_core::ids::SessionId::new());
+    assert_eq!(skipped(&n, &other, ctx(1)), None);
+    assert_eq!(skipped(&n, &other, ctx(2)), Some(NotifySkip::Duplicate));
+    assert_eq!(b.0.lock().unwrap().len(), 2);
+    // a test notification ignores mutes, like the other switches
+    assert_eq!(
+        skipped(&n, &req(NotifyKind::Test).muted(true), ctx(3)),
+        None
+    );
+}
+
+#[tokio::test]
+async fn bridge_carries_repo_and_mute_to_the_policy() {
+    let mut c = NotifyCfg::default();
+    c.mute_repos = vec!["acme/api".into()];
+    let (n, b) = nf(c);
+    let n = Arc::new(n);
+    let bridge = OsNotifyBridge::with_notifier(n.clone());
+    let m = |repo: &str, muted: bool| Outbound {
+        session_id: neil_core::ids::SessionId::new(),
+        title: "demo".into(),
+        text: "needs_you: needs_me".into(),
+        light: Light::Red,
+        thread: None,
+        repo: Some(repo.into()),
+        muted,
+    };
+    bridge.notify(&m("acme/api", false)).await.unwrap();
+    bridge.notify(&m("acme/web", true)).await.unwrap();
+    bridge.notify(&m("acme/web", false)).await.unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while b.0.lock().unwrap().is_empty() && std::time::Instant::now() < end {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(b.0.lock().unwrap().len(), 1, "only the unmuted one");
 }

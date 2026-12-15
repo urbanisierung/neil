@@ -1,9 +1,9 @@
 //! Help overlay (`?`): the keyboard reference in titled sections, paged to the window
 //! height and searchable. Generated from the live keymap; a pure view-model, the shell only
-//! maps it. Labels are cut here (blitz paints no ellipsis) and every line has one fixed
-//! height, so the page size is plain arithmetic (no scroll containers in blitz).
+//! maps it. Labels are cut here and every line has one fixed
+//! height, so the page size is plain arithmetic.
 use crate::{
-    keymap::{Action, INSP_PAGE, Keymap, TERM_PAGE},
+    keymap::{Action, Keymap},
     view::{HelpSection, Hint},
 };
 use neil_core::config::Config;
@@ -15,8 +15,56 @@ const LABEL_CHARS: usize = 36;
 /// Height of one line (`.help-line`), and of everything else in the modal plus the margin
 /// that keeps it clear of the window edges: title, search line, page marker, paddings.
 pub const LINE_PX: f32 = 24.0;
-const CHROME_PX: f32 = 190.0;
+pub const CHROME_PX: f32 = 190.0;
 pub const COLS: usize = 2;
+
+/// The two tabs of the overlay: the shortcuts, and the "What can I do" overview
+/// ([`crate::capabilities`], the same rows as Ctrl+Shift+H shows).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelpTab {
+    /// "How do I…": tasks, each with its live key (the Stage quick sheet, F1).
+    Do,
+    Keys,
+    Capabilities,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabView {
+    pub label: &'static str,
+    pub active: bool,
+    /// What clicking it does.
+    pub action: Action,
+}
+
+/// The tab strip both halves draw; Tab switches between them.
+pub fn tabs(active: HelpTab) -> Vec<TabView> {
+    vec![
+        TabView {
+            label: "Keys",
+            active: active == HelpTab::Keys,
+            action: Action::OpenHelp,
+        },
+        TabView {
+            label: "What can I do",
+            active: active == HelpTab::Capabilities,
+            action: Action::OpenCapabilities,
+        },
+    ]
+}
+
+/// The three tabs of the Stage sheet (`Tab` cycles them): tasks, keys, overview.
+pub fn stage_tabs(active: HelpTab) -> Vec<TabView> {
+    let mut v = tabs(active);
+    v.insert(
+        0,
+        TabView {
+            label: "How do I…",
+            active: active == HelpTab::Do,
+            action: Action::OpenHelp,
+        },
+    );
+    v
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HelpLine {
@@ -26,9 +74,12 @@ pub enum HelpLine {
     Blank,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HelpView {
+    pub tabs: Vec<TabView>,
     pub query: String,
+    /// The search field (caret, selection) the query came from.
+    pub edit: crate::lineedit::LineEdit,
     /// The page shown (0-based, clamped) and the number of pages (≥ 1).
     pub page: usize,
     pub pages: usize,
@@ -42,6 +93,10 @@ pub struct HelpView {
     pub empty: Option<String>,
     /// Footer of the overlay: what the keys do here.
     pub hints: Vec<Hint>,
+    /// Statements under the keys (the Stage help: §13.3); empty in classic.
+    pub notes: Vec<String>,
+    /// The search field is drawn (classic); the Stage help has none.
+    pub search: bool,
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -61,132 +116,7 @@ pub fn rows(height: f32) -> usize {
 /// Every shortcut in titled sections, from the live keymap. Anything `view::help_sections`
 /// lists that is not placed here lands in "More", so a new binding can not go missing.
 pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
-    let h = |a: Action, label: &str| {
-        km.key_for(&a).map(|keys| Hint {
-            keys,
-            label: label.into(),
-        })
-    };
-    let fixed = |keys: &str, label: &str| {
-        Some(Hint {
-            keys: keys.into(),
-            label: label.into(),
-        })
-    };
-    let key = |a: Action| km.key_for(&a).unwrap_or_default();
-    let sec = |title: &str, items: Vec<Option<Hint>>| HelpSection {
-        title: title.into(),
-        hints: items.into_iter().flatten().collect(),
-    };
-    let mut session: Vec<Option<Hint>> = cfg
-        .wizard
-        .iter()
-        .map(|w| {
-            h(
-                Action::OpenWizard(w.id.clone()),
-                &format!("wizard: {}", w.id),
-            )
-        })
-        .collect();
-    if session.is_empty() {
-        session.push(h(Action::OpenWizard("spawn".into()), "new session"));
-    }
-    session.extend([
-        h(Action::FollowUp, "ended: follow-up in the same repo"),
-        h(Action::OpenPr, "open pull request in browser"),
-        h(Action::OpenClaude, "open session on claude.ai"),
-        h(Action::EditNote, "edit note"),
-        h(Action::NarroTest, "browser UI test of a URL (Narro)"),
-        h(Action::NarroShot, "screenshot of a URL (Narro)"),
-        h(Action::TogglePin, "pin / unpin (marked: all)"),
-        h(Action::ToggleMute, "mute / unmute (marked: all)"),
-        h(Action::Snooze, "snooze 1 h / wake (marked: all)"),
-        h(Action::SnoozeCustom, "snooze for… (45m, 2h, 3d)"),
-        h(Action::Archive, "archive / unarchive (marked: all)"),
-        h(Action::Undo, "undo archive (while its toast shows)"),
-        h(Action::Terminate, "terminate (asks first)"),
-    ]);
-    let mut out = vec![
-        sec(
-            "Triage",
-            vec![
-                h(Action::NextNeedsMe, "next session that needs you"),
-                h(Action::ToggleInbox, "inbox: all that needs you"),
-                h(Action::ToggleAdvance, "after an answer, go to the next"),
-                h(Action::AnswerYes, "answer yes (guarded)"),
-                h(Action::AnswerNo, "answer no"),
-                h(Action::AnswerEnter, "confirm the default"),
-                fixed("1–9", "pick option of a numbered prompt"),
-                h(Action::LineInput, "type a line to send"),
-                h(Action::Compact, "send /compact"),
-            ],
-        ),
-        sec("Session", session),
-        sec(
-            "Fleet",
-            vec![
-                h(Action::SelectDown, "next session"),
-                h(Action::SelectUp, "previous session"),
-                fixed("Click", "select a session"),
-                h(Action::Filter, "filter sessions by text"),
-                h(Action::ToggleCollapse, "fold / unfold group"),
-                h(Action::FoldTree, "fold children / go to parent"),
-                h(Action::UnfoldTree, "unfold / go to first child"),
-                h(Action::ToggleMark, "mark for a bulk action"),
-                h(Action::MarkDown, "mark and extend down"),
-                h(Action::MarkUp, "mark and extend up"),
-                h(Action::ToggleStable, "order by name / by urgency"),
-                h(Action::ToggleUnread, "unread only"),
-                h(Action::ToggleArchived, "archived drawer"),
-            ],
-        ),
-        sec(
-            "View",
-            vec![
-                h(Action::Palette, "command palette"),
-                h(Action::ToggleWhy, "why is it in this state?"),
-                h(
-                    Action::InspScroll(INSP_PAGE),
-                    &format!(
-                        "inspector: page down ({} up)",
-                        key(Action::InspScroll(-INSP_PAGE))
-                    ),
-                ),
-                h(Action::ToggleNotices, "notification trace"),
-                h(Action::ToggleTheme, "light / dark theme"),
-                h(
-                    Action::ZoomIn,
-                    &format!(
-                        "zoom in ({} out, {} reset)",
-                        key(Action::ZoomOut),
-                        key(Action::ZoomReset)
-                    ),
-                ),
-                h(Action::ToggleHelp, "this help"),
-                h(Action::Cancel, "close / cancel"),
-            ],
-        ),
-        sec(
-            "Terminal",
-            vec![
-                h(Action::ScrollTerm(TERM_PAGE), "scroll back"),
-                h(Action::ScrollTerm(-TERM_PAGE), "scroll forward"),
-                h(Action::TermLive, "back to live"),
-                h(Action::SearchOpen, "search history"),
-                h(Action::SearchNext, "search: older match"),
-                h(Action::SearchPrev, "search: newer match"),
-                h(Action::CopyTerm, "copy the visible page"),
-            ],
-        ),
-        sec(
-            "Profiles",
-            vec![
-                h(Action::ProfilePicker, "switch profile for new sessions"),
-                h(Action::ToggleProfileFilter, "fleet: this profile only"),
-                h(Action::OpenClaudeHome, "open claude.ai"),
-            ],
-        ),
-    ];
+    let mut out = crate::registry::help_sections(km, cfg, false);
     let more: Vec<Hint> = crate::view::help_sections(km, cfg)
         .into_iter()
         .flat_map(|s| s.hints)
@@ -199,6 +129,37 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
         });
     }
     out
+}
+
+/// [`sections`] as the current view shows them: outside Sessions the view's own section
+/// (its keys, then the list keys) comes first.
+pub fn sections_for(km: &Keymap, cfg: &Config, st: &crate::model::UiState) -> Vec<HelpSection> {
+    let mut out = sections(km, cfg);
+    if st.view != crate::registry::ViewId::Sessions {
+        out.retain(|s| s.title != st.view.label());
+        out.insert(0, crate::views::help_section(km, cfg, st.view));
+    }
+    out
+}
+
+/// The first page of the Stage help layer (§9.6, task 9.4): the map of the menu panel, one
+/// section per group (GO, PANES, NEIL), each chord as the screen writes it. Made from the
+/// registry ([`crate::stage::keys::menu_map`]); the classic sections are not touched.
+pub fn stage_first_page() -> Vec<HelpSection> {
+    use crate::stage::keys::{key_words, menu_map};
+    menu_map()
+        .into_iter()
+        .map(|(group, rows)| HelpSection {
+            title: group.into(),
+            hints: rows
+                .into_iter()
+                .map(|(c, a)| Hint {
+                    keys: key_words(&c),
+                    label: a.label.into(),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// Sections narrowed to the entries whose key or label contains `query` (case-insensitive).
@@ -254,7 +215,44 @@ fn columns(sections: &[HelpSection], rows: usize) -> Vec<Vec<HelpLine>> {
 /// The overlay as shown: `query` typed so far, `page` asked for (clamped here), `height`
 /// of the window in logical px at 100 % zoom.
 pub fn view(km: &Keymap, cfg: &Config, query: &str, page: usize, height: f32) -> HelpView {
-    let all = sections(km, cfg);
+    view_of(Some(km), sections(km, cfg), query, page, height)
+}
+
+/// [`view`] in the current view: its own section first ([`sections_for`]).
+pub fn view_in(
+    km: &Keymap,
+    cfg: &Config,
+    st: &crate::model::UiState,
+    page: usize,
+    height: f32,
+) -> HelpView {
+    let mut v = view_of(
+        Some(km),
+        sections_for(km, cfg, st),
+        st.help_query.as_str(),
+        page,
+        height,
+    );
+    v.edit = st.help_query.clone();
+    v
+}
+
+/// The overlay of given sections with no search and no hints (the Stage help,
+/// `stage::layers::help`, sets its own).
+pub fn view_sections(all: Vec<HelpSection>, page: usize, height: f32) -> HelpView {
+    let mut v = view_of(None, all, "", page, height);
+    v.hints.clear();
+    v.search = false;
+    v
+}
+
+fn view_of(
+    km: Option<&Keymap>,
+    all: Vec<HelpSection>,
+    query: &str,
+    page: usize,
+    height: f32,
+) -> HelpView {
     let total = all.iter().map(|s| s.hints.len()).sum();
     let hit = filter(all, query);
     let matches = hit.iter().map(|s| s.hints.len()).sum();
@@ -272,8 +270,24 @@ pub fn view(km: &Keymap, cfg: &Config, query: &str, page: usize, height: f32) ->
         });
     }
     hints.push(Hint {
+        keys: "Tab".into(),
+        label: "What can I do".into(),
+    });
+    hints.push(Hint {
         keys: "type".into(),
         label: "search".into(),
+    });
+    // A link to the overview of everything Neil can do.
+    if let Some(keys) = km.and_then(|km| km.key_for(&Action::OpenCapabilities)) {
+        hints.push(Hint {
+            keys,
+            label: "what can I do".into(),
+        });
+    }
+    // Feedback has no chord of its own: the palette finds it.
+    hints.push(Hint {
+        keys: (km.and_then(|km| km.key_for(&Action::Palette))).unwrap_or_else(|| ":".into()),
+        label: "send feedback to Neil".into(),
     });
     hints.push(Hint {
         keys: "Esc".into(),
@@ -285,7 +299,9 @@ pub fn view(km: &Keymap, cfg: &Config, query: &str, page: usize, height: f32) ->
         .into(),
     });
     HelpView {
+        tabs: tabs(HelpTab::Keys),
         query: query.to_string(),
+        edit: crate::lineedit::LineEdit::from(query),
         page,
         pages,
         marker: (pages > 1).then(|| format!("page {}/{}", page + 1, pages)),
@@ -294,6 +310,8 @@ pub fn view(km: &Keymap, cfg: &Config, query: &str, page: usize, height: f32) ->
         total,
         empty: (matches == 0).then(|| format!("no shortcut matches '{q}'")),
         hints,
+        notes: vec![],
+        search: true,
     }
 }
 

@@ -1,97 +1,94 @@
 # Keyboard reference
 
-Every action in Neil has a key, and this page lists them all.
+Every action in Neil has a key. You do not need to memorize them: the action row shows the keys that work right now, `.` lists the keys of the object in front of you, `?` opens help, and `Ctrl+K` (or `,` or `Ctrl+P`) opens the menu with every action and every session by name. The menu never offers answers, because a prompt is answered on its card where you can read the question.
 
-You do not need to memorize them. The footer shows the keys that work right now. Press `?` for help. Type in the help overlay to search keys and labels. Press `Ctrl+P` for the command palette: every action and every session by name. The palette never offers answers, because a prompt is answered on its card where you can read the question.
+The complete tables, generated from the key registry, are in [UX design](../../docs/UX.md#keys-with-no-object-in-focus) and [Keys per view](../../docs/UX.md#keys-per-view). Every key can be rebound with `[[bind]]` in `neil.toml` (see the [config reference](../../docs/CONFIG.md)). Every action has a key that works in a terminal without the kitty keyboard protocol; with the protocol on, more chords work.
 
-The footer badge names the mode: `NORMAL` (keys are actions), `INPUT` or `WIZARD` (keys are text), or the help overlay.
+## The lanes
+
+The main screen has three lanes: Projects, Activities, Details. The same key means the same in each (outside terminal focus). See [Lanes](../../docs/LANES.md).
+
+| Key | Action |
+|---|---|
+| `Tab` / `Shift+Tab`, `h j k l`, arrows | Focus and move |
+| `Enter` | Open, show, or type in the terminal |
+| `o` / `O` | Open in the browser / open the failing check of a PR |
+| `/` | Find across all projects (in terminal focus: find in the scrollback) |
+| `g` | Next row that needs you, across projects |
+| `a` then `l` `o` `c` `t` `p` `w` `s` `k` `q` | Add an activity: local, opencode, cloud, terminal, PR watch, command watch, subscription, discovered, quick session |
+| `L` `Q` `S` | Local session, quick session, subscriptions |
+| `n` `N` `r` `d` `m` `x` `u` `c` | Project and activity edits |
+| `.` | Keys of this row |
+| `@` / `Ctrl+V` | Attach a file / a clipboard image to the selected local session |
+| `G` | Grant: allow the waiting session's MCP call for a while |
+| `z` | Zoom the focused lane |
+| `?` / `F1` | Help (`F1` also inside dialogs) |
+| `Esc` | Clear, else close, else leave the lane |
+| `Ctrl+S` | Commit: accept a confirm, send a field |
+| `Ctrl+g` then `Esc` / `@` / `v` | In the terminal: leave / attach a file / attach an image |
+| `Ctrl+K`, `Ctrl+Q` | Menu, quit |
+
+`Ctrl+S` is the commit key everywhere. The older chords still work. Change it with `keys.commit` in `neil.toml`.
 
 ## Move and triage
 
 | Key | Action |
 |---|---|
-| `j` / `k` | Move down / up |
-| `g` | Jump to the next session that needs you |
-| `Shift+I` | Open the inbox |
-| `Shift+A` | Answer and go to the next session, everywhere |
-| `/` | Filter by title, repo or state (`Enter` keeps, `Esc` clears) |
-| `u` | Unread only |
-| `h` / `l` | Fold / unfold a session's children |
-| `c` | Fold or unfold a group |
-| `s` | Order by name (rows stop moving) |
-
-In the inbox: `s` skips, `z` snoozes the highlighted session for 1 hour, `Ctrl+Y` copies the question.
-
-In the Slack threads list (palette: *Slack threads*, only when Slack thread following is on): `Enter` or `o` opens the thread in Slack and marks it read, `r` replies (`Tab` switches the `@Claude` mention, on by default), `m` marks read, `x` unfollows, `Esc` closes.
+| `Down` | Next item that needs you |
+| `Alt+G` | Queue: everything that waits, longest first |
+| `1` to `8` | Lenses: queue, sessions, PRs, workflows, feed, ledger, diary, settings |
+| `Alt+S` `Alt+R` `Alt+O` `Alt+F` `Alt+L` `Alt+D` · `Ctrl+,` | The same lenses by letter |
+| `Tab` / `Shift+Tab` | Next / previous pane |
+| `Alt+V` / `Alt+C` | Split the stage / close the pane |
+| `/` | Find inside the pane or lens |
+| `Esc` | Back one layer |
 
 ## Answer
 
 | Key | Action |
 |---|---|
 | `y` / `n` | Yes / no, for a y/n prompt |
-| `Enter` | Confirm |
-| `1` to `9` | Pick option N of a numbered menu (sent alone, without Enter) |
-| `i` | Send a line to the session |
+| `1` to `9` | Pick option N of a numbered menu |
+| `Enter` | Send what is drawn as selected |
+| `i` | Reply with a line (`Ctrl+S` sends) |
 
-Answer keys only go to a prompt that is pending on the live screen. If the terminal moved on, or you are looking at scrollback, Neil sends nothing and says why. After every automatic move of the selection, answers are held for a short moment so you cannot answer a question you have not seen.
+Answer keys only go to a prompt that is pending on the live screen. If the terminal moved on, Neil sends nothing and says why. A stray letter locks the pane ("Keys are off") until `Esc`.
 
 ## Sessions
 
 | Key | Action |
 |---|---|
-| `Ctrl+K` | New session (wizard) |
-| `f` | Follow-up on an ended session, same repo |
-| `o` | Open the PR in your browser |
-| `a` | Archive an ended session (asks first); on an archived session, bring it back |
-| `x` | Terminate a running session (asks first) |
-| `Ctrl+Z` | Undo the last archive (while the toast shows) |
-| `Ctrl+Shift+A` | Archived drawer |
+| `Ctrl+N` | New session (dialog) |
+| `f` | Follow up on an ended session, same repo |
+| `o` | Open the PR or the session elsewhere |
+| `a` | Archive (asks first) |
+| `Shift+X` | Terminate a running session (asks first) |
+| `Ctrl+Z` | Take back the last act |
+| `w` | Why is the session in this state (rule trace and timeline) |
+| `[` / `]` | Page the facts column |
 
 ## Housekeeping
 
-| Key | Action |
-|---|---|
-| `p` | Pin |
-| `m` | Mute |
-| `z` | Snooze 1 hour, or wake |
-| `Shift+Z` | Snooze for a duration you type (`45m`, `2h`, `1h30m`, `3d`) |
-| `e` | Note |
-| `Space` | Mark a session and move down |
-| `Shift+J` / `Shift+K` | Mark while moving |
-| `Esc` | Clear marks |
+Snooze, pin and mute are `Shift+Down`, `Shift+Up` and `Shift+Right` on a queue item or session; `e` adds a note. `Space` marks a row, `Shift+J` and `Shift+K` extend the marks, `Esc` clears them. With marks set, `a` acts on all marked rows after a confirm that lists them. `.` lists the keys that apply.
 
-With marks, `p`, `m`, `z`, `Shift+Z` and `a` act on all marked sessions. The labels then say "(N marked)".
-
-## Read the terminal
+## The session terminal
 
 | Key | Action |
 |---|---|
-| `PgUp` / `PgDn` | Scroll history |
-| `End` | Back to live |
-| `Ctrl+F` | Search history |
-| `Ctrl+G` / `Ctrl+Shift+G` | Older / newer match |
-| `Ctrl+Y` | Copy the visible page |
-| `Ctrl+Shift+Y` | Copy the matched line |
+| `t` | Show the terminal in the pane |
+| `Alt+Enter` | Type in it: every key goes to the session |
+| `Alt+T` | New shell beside the agent |
+| `Ctrl+g` then `Esc` | Leave the terminal (`Ctrl+g` is the prefix; `Ctrl+g` `Ctrl+g` sends one `Ctrl+g`) |
+| `Ctrl+g` then `/`, `PgUp`, `PgDn` | Find in the history, scroll it |
+| `Ctrl+g` then `c`, `v` | Copy, paste |
+| `Ctrl+Q` | Quit Neil from anywhere |
 
-## Understand
-
-| Key | Action |
-|---|---|
-| `w` | Why is the session in this state (rule trace and timeline) |
-| `Shift+N` | Notification trace |
-| `[` / `]` | Page the inspector |
-
-## View
+## Other
 
 | Key | Action |
 |---|---|
 | `Ctrl+T` | Light / dark theme |
-| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
-| `Ctrl+P` | Command palette |
-| `?` | Help |
+| `Shift+P` | Switch profile |
+| `F1` | How do I... |
 
-Theme, fleet order and auto-advance are remembered between runs. Zoom is not.
-
-## Custom bindings
-
-Add your own keys with `[[bind]]` in `neil.toml`. See the [config reference](../../docs/CONFIG.md).
+Theme and order are remembered between runs.

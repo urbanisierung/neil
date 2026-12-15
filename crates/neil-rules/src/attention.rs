@@ -1,5 +1,5 @@
 use crate::{RuleError, Rules, expr::Expr, state::SessionFacts};
-use neil_core::config::Config;
+use neil_core::config::Attention;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttentionHit {
@@ -15,8 +15,8 @@ pub(crate) struct CompiledAttention {
     pub when: Expr,
 }
 
-pub(crate) fn compile(cfg: &Config) -> Result<Vec<CompiledAttention>, RuleError> {
-    cfg.attention
+pub(crate) fn compile(rules: &[Attention]) -> Result<Vec<CompiledAttention>, RuleError> {
+    rules
         .iter()
         .map(|a| {
             Ok(CompiledAttention {

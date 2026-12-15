@@ -27,7 +27,7 @@ impl Db {
         Ok(())
     }
     pub fn unread_count(&self, id: &SessionId) -> Result<u32> {
-        Ok(self.conn().query_row(
+        Ok(self.rconn().query_row(
             "SELECT COALESCE(SUM(unread),0) FROM comm_threads WHERE session_id=?1",
             [id.as_str()],
             |r| r.get(0),

@@ -1,0 +1,23 @@
+name = "tsuga-metrics"
+version = "0.1.0"
+description = "Log-level counts from a Tsuga-style API as metric points: neil draws them as a Feed chart."
+api = 2
+component = "plugin.wasm"
+capabilities = ["poll", "http", "emit-events"]
+
+[http]
+hosts = ["api.tsuga.example"]
+
+# The host adds the header from the OS keychain; the plugin only names the secret.
+[[secret]]
+name = "tsuga"
+header = "Authorization"
+keychain = "tsuga-api-key"
+prefix = "Bearer "
+
+[poll]
+every_secs = 300
+
+[[emits]]
+kind = "tsuga-metrics.metric"
+label = "Tsuga metric"

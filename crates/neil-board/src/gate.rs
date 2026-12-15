@@ -21,6 +21,12 @@ pub enum Verb {
     Archive,
     Spawn,
     Terminate,
+    /// Return a captured local result to a cloud session (roadmap-next 4.2 step 6, route R2).
+    /// Local surface only: no config can open it on Web or Remote.
+    SendCloud,
+    /// Create a session grant (TUI round 3, E9; `docs/GRANTS.md`). Local surface only: no
+    /// config can open it on Web or Remote.
+    Grant,
 }
 
 impl Verb {
@@ -33,8 +39,15 @@ impl Verb {
             "archive" => Verb::Archive,
             "spawn" => Verb::Spawn,
             "terminate" => Verb::Terminate,
+            "send_cloud" => Verb::SendCloud,
+            "grant" => Verb::Grant,
             _ => return None,
         })
+    }
+
+    /// Verbs no remote surface may ever use, whatever the config says.
+    pub fn local_only(self) -> bool {
+        matches!(self, Verb::SendCloud | Verb::Grant)
     }
 }
 
@@ -62,6 +75,12 @@ fn policy(
         let verb = Verb::parse(v).ok_or_else(|| {
             ConfigError::invalid(format!("{path}.verbs"), format!("unknown verb {v:?}"))
         })?;
+        if verb.local_only() {
+            return Err(ConfigError::WidensGuard {
+                path: format!("{path}.verbs"),
+                msg: format!("{v:?} is local only"),
+            });
+        }
         if !c.verbs.contains(&v.as_str()) {
             return Err(ConfigError::WidensGuard {
                 path: format!("{path}.verbs"),
@@ -102,6 +121,9 @@ impl Gate {
     }
 
     pub fn allow(&self, s: Surface, v: Verb) -> bool {
+        if v.local_only() && s != Surface::Local {
+            return false;
+        }
         self.pol(s)
             .is_none_or(|p| p.enabled && p.verbs.contains(&v))
     }

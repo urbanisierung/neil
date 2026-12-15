@@ -1,0 +1,35 @@
+name = "acme-tracker"
+version = "0.3.0"
+description = "Demo connector for acme/widgets: reads a built-in fixture, no network. Emits two issues per poll and lists its tickets as activity rows (a e), with two demo actions under `.` (close, assign to me)."
+api = 2
+component = "plugin.wasm"
+capabilities = ["poll", "emit-events", "kv", "activities", "request-write"]
+
+[poll]
+every_secs = 60
+
+[[emits]]
+kind = "acme-tracker.issue"
+label = "Issue"
+url_field = "url"
+
+[[activity]]
+kind = "acme-tracker.ticket"
+label = "Ticket"
+hosts = ["tracker.example"]
+
+# Item actions: under `.` on a ticket row. Both change the (demo) tracker, so they write:
+# they need the `request-write` grant. The demo keeps the change in its own kv store.
+[[action]]
+id = "close"
+label = "Close ticket"
+kind = "acme-tracker.ticket"
+key = "C"
+write = true
+
+[[action]]
+id = "assign-me"
+label = "Assign to me"
+kind = "acme-tracker.ticket"
+key = "A"
+write = true
