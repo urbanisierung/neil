@@ -247,6 +247,12 @@ pub enum Cmd {
         #[arg(long)]
         check: bool,
     },
+    /// The magic command palette plugin (see docs/MAGIC.md)
+    #[command(hide = true)]
+    Palette {
+        #[command(subcommand)]
+        cmd: crate::palette::PaletteCmd,
+    },
 }
 
 /// `neil doctor <what>`.

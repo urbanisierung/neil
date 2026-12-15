@@ -1,0 +1,8 @@
+> {"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":["terminal","clipboard","confirm","preview"]}
+> {"type":"action","id":1,"action":"session-go","item":"p:2","inputs":{"dir":"/src/acme/api","task":"fix"}}
+> {"type":"action","id":2,"action":"default","item":"p:1","inputs":{}}
+< {"type":"ready","v":1}
+< {"argv":["/usr/bin/neil","--instance","work"],"do":"run_terminal","type":"effect"}
+< {"id":1,"toast":"starting Neil…","type":"done"}
+< {"argv":["/usr/bin/neil","--instance","work"],"do":"run_terminal","type":"effect"}
+< {"id":2,"toast":"starting Neil…","type":"done"}

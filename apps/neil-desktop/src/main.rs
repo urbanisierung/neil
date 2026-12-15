@@ -41,6 +41,7 @@ mod note_sync;
 mod open_cmd;
 #[cfg(feature = "app-handle")]
 mod organize;
+mod palette;
 mod paths;
 mod plan;
 mod plugin;
@@ -595,6 +596,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Some(Cmd::Palette { cmd }) => Ok(palette::run(cmd)),
         Some(Cmd::Sub(c)) => {
             let w = Arc::new(wire::build_wire_cfg(
                 cli_cfg!(&paths),

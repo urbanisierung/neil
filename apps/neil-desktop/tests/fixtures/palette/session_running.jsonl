@@ -1,0 +1,6 @@
+> {"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":["terminal","clipboard","confirm","preview"]}
+> {"type":"action","id":1,"action":"session","item":"p:2","inputs":{}}
+> {"type":"action","id":2,"action":"session-go","item":"p:2","inputs":{"dir":"/src/acme/api","task":"fix the bug"}}
+< {"type":"ready","v":1}
+< {"action":"session-go","id":1,"item":"p:2","steps":[{"choices":[{"id":"/src/acme/api","title":"acme/api  (/src/acme/api)"},{"id":"other","title":"Type a path…"}],"kind":"choice","label":"Working directory","name":"dir"},{"kind":"text","label":"Task","name":"task"}],"title":"New local session","type":"prompt"}
+< {"id":2,"toast":"started in /src/acme/api","type":"done"}

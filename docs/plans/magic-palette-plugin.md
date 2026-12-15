@@ -184,3 +184,13 @@ Multi-instance picker (D8), cloud sessions, activities list/filing in palette, t
 - Consumer notifies only on refusal (`SessionFailed`); success is logged.
 - `neil://project/<id>`: TUI opens Home project page; classic/GUI reducer refuses with a toast.
 - New commands take numeric ids only (`move`, `dirs`, `new --parent`, `spawn --project`); C4 still accepts name or id.
+
+## Lane P notes (deviations)
+
+- `score`: magic ranks higher = better, so empty-query rows get `score = total - position` (tree order kept).
+- `children` returns the full subtree (descendants, tree order), as planned.
+- Item ids: `p:<id>` (projects mode), `n:<id>` (new mode, Enter = session flow), `s:<token>` (pending dir step).
+- Delete: with cap `confirm` the action carries `confirm` and runs `rm` directly; else a `confirm` prompt.
+- Hidden `Palette` subcommand appended to `Cmd`; `palette::run` runs blocking in the async arm.
+- `scripts/palette-hash.sh --write|--check` also syncs plugin/shim/index versions with Cargo.toml; CI runs `--check`.
+- `magic palette plugin lint .` (magic 0.1.17) → `ok`, exit 0. `magic-palette query` unverified: its build needs system xkbcommon headers (smithay-client-toolkit build script fails here).

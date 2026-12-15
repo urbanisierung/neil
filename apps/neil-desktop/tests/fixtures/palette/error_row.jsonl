@@ -1,0 +1,4 @@
+> {"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":["terminal","clipboard","confirm","preview"]}
+> {"type":"query","id":1,"mode":"projects","text":"","submit":false,"main":false}
+< {"type":"ready","v":1}
+< {"id":1,"message":"neil timed out after 5 s","type":"error"}

@@ -1,0 +1,8 @@
+> {"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":[]}
+> {"type":"action","id":1,"action":"delete","item":"p:1","inputs":{}}
+> {"type":"action","id":2,"action":"delete","item":"p:1","inputs":{"confirm":"nope"}}
+> {"type":"action","id":3,"action":"delete","item":"p:1","inputs":{"confirm":"delete"}}
+< {"type":"ready","v":1}
+< {"action":"delete","id":1,"item":"p:1","steps":[{"kind":"confirm","label":"Type delete to confirm","name":"confirm","word":"delete"}],"title":"Delete project and sub-projects","type":"prompt"}
+< {"id":2,"message":"not confirmed","type":"error"}
+< {"id":3,"toast":"deleted","type":"done"}
