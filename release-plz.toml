@@ -13,10 +13,12 @@
 publish = false
 git_only = true
 semver_check = false
-# Only `neil-desktop` is processed. Every crate inherits `workspace.package.version`,
-# so bumping it bumps them all. Processing each crate made release-plz look every
-# crate up in the last tag's tree, and a crate added since then (neil-tls, neil-tui,
-# ...) failed the release job ("cannot find package ... in workspace").
+# Only `neil-desktop` is released. Every crate inherits `workspace.package.version`,
+# so bumping it bumps them all. Library crates get their own tag pattern
+# (`<crate>-v<version>`, never created), so release-plz treats them as unreleased
+# and never looks them up in the `vX.Y.Z` tag tree. With the shared `v{{ version }}`
+# pattern, a crate added after the last tag (neil-tls, ...) failed the release-pr
+# job: "cannot find package ... in workspace".
 release = false
 # Release only when a release PR (branch `release-plz-*`) is merged.
 release_always = false
@@ -25,7 +27,8 @@ changelog_config = "cliff.toml"
 features_always_increment_minor = true
 pr_name = "chore(release): v{{ version }}"
 # Only `neil-desktop` (the `neil` binary) creates the tag, the release and the changelog.
-git_tag_name = "v{{ version }}"
+# Never-created tag pattern for library crates (see above).
+git_tag_name = "{{ package }}-v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -33,6 +36,7 @@ changelog_update = false
 [[package]]
 name = "neil-desktop"
 release = true
+git_tag_name = "v{{ version }}"
 git_tag_enable = true
 git_release_enable = true
 git_release_name = "neil v{{ version }}"
