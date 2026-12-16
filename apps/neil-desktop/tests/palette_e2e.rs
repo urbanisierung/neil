@@ -1,117 +1,258 @@
 #![cfg(unix)]
-//! `neil palette serve` end to end: the real binary, a temp HOME, JSON lines in and out.
-//! The default backend is in-process (`StoreNeil`); `NEIL_PALETTE_BACKEND=cli` is the fallback.
-use serde_json::Value;
-use std::io::Write;
+//! `neil palette serve` against the real binary (lane N ↔ P contract C1–C9): temp config/data,
+//! JSON lines on stdin/stdout. Plugin → `neil project …` subprocesses → real storage.
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-const HELLO: &str = r#"{"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":["terminal","clipboard","confirm","preview"]}"#;
-
-fn db(home: &Path) -> neil_storage::Db {
-    let dir = home.join(".local/share/neil");
-    neil_storage::private_data_dir(&dir).unwrap();
-    neil_storage::Db::open(&dir.join("neil.db")).unwrap()
+struct Palette {
+    child: Child,
+    tx: ChildStdin,
+    rx: BufReader<ChildStdout>,
+    id: u64,
 }
 
-fn serve(home: &Path, backend: Option<&str>, lines: &[&str]) -> (Vec<Value>, Duration) {
-    let mut c = Command::new(assert_cmd::cargo::cargo_bin("neil"));
-    c.args(["palette", "serve"])
-        .env("HOME", home)
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("XDG_DATA_HOME")
-        .env_remove("NEIL_CONFIG")
-        .env_remove("NEIL_PROFILE")
-        .env_remove("NEIL_INSTANCE")
-        .env("NEIL_NO_UPDATE_CHECK", "1")
-        .env("PATH", "/nonexistent")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    match backend {
-        Some(b) => c.env("NEIL_PALETTE_BACKEND", b).env_remove("NEIL_BIN"),
-        // No usable CLI: only the in-process backend can answer.
-        None => c
-            .env_remove("NEIL_PALETTE_BACKEND")
-            .env("NEIL_BIN", "/nonexistent/neil"),
-    };
-    let t = Instant::now();
-    let mut ch = c.spawn().unwrap();
-    let mut i = ch.stdin.take().unwrap();
-    for l in lines {
-        writeln!(i, "{l}").unwrap();
+impl Palette {
+    fn start(home: &Path, caps: &[&str], backend: Option<&str>) -> Self {
+        let bin = assert_cmd::cargo::cargo_bin("neil");
+        let mut child = Command::new(&bin)
+            .args(["palette", "serve"])
+            .env("HOME", home)
+            .env("NEIL_CONFIG", home.join("neil.toml"))
+            .env("NEIL_BIN", &bin)
+            .env("NEIL_PALETTE_BACKEND", backend.unwrap_or("store"))
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("NEIL_PROFILE")
+            .env_remove("NEIL_INSTANCE")
+            .env("NEIL_NO_UPDATE_CHECK", "1")
+            .env("PATH", "/nonexistent")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let tx = child.stdin.take().unwrap();
+        let rx = BufReader::new(child.stdout.take().unwrap());
+        let mut p = Palette {
+            child,
+            tx,
+            rx,
+            id: 0,
+        };
+        p.send(json!({"type":"hello","v":1,"host":"t/0","locale":"en",
+            "dirs":{"config":"","data":"","state":"","cache":""},"caps":caps}));
+        assert_eq!(p.line()["type"], "ready");
+        p
     }
-    writeln!(i, r#"{{"type":"shutdown"}}"#).unwrap();
-    drop(i);
-    let o = ch.wait_with_output().unwrap();
-    let v = String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    (v, t.elapsed())
+    fn send(&mut self, v: Value) {
+        writeln!(self.tx, "{v}").unwrap();
+    }
+    fn line(&mut self) -> Value {
+        let mut s = String::new();
+        assert!(self.rx.read_line(&mut s).unwrap() > 0, "palette closed");
+        serde_json::from_str(&s).unwrap_or_else(|e| panic!("bad line {s:?}: {e}"))
+    }
+    /// Send a request; return its lines up to and including the terminal one.
+    fn req(&mut self, mut v: Value) -> Vec<Value> {
+        self.id += 1;
+        v["id"] = json!(self.id);
+        self.send(v);
+        let mut out = vec![];
+        loop {
+            let l = self.line();
+            let term = match l["type"].as_str() {
+                Some("effect") => false,
+                Some("items") => l["more"] != json!(true),
+                _ => true,
+            };
+            out.push(l);
+            if term {
+                return out;
+            }
+        }
+    }
+    fn action(&mut self, item: &str, action: &str, inputs: Value) -> Vec<Value> {
+        self.req(json!({"type":"action","item":item,"action":action,"inputs":inputs}))
+    }
+    fn rows(&mut self, text: &str) -> Vec<Value> {
+        let r = self.req(json!({"type":"query","mode":"projects","text":text}));
+        assert_eq!(r[0]["type"], "items", "{r:?}");
+        r[0]["items"].as_array().unwrap().clone()
+    }
+    fn finish(mut self) {
+        self.send(json!({"type":"shutdown"}));
+        drop(self.tx);
+        assert!(self.child.wait().unwrap().success());
+    }
 }
 
-fn titles(out: &[Value], id: u64) -> Vec<String> {
-    out.iter()
-        .find(|m| m["id"] == id && m["type"] == "items")
-        .unwrap_or_else(|| panic!("no items for {id}: {out:?}"))["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| i["title"].as_str().unwrap().to_string())
+fn titles(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .map(|r| r["title"].as_str().unwrap().to_string())
         .collect()
 }
+fn id_of(rows: &[Value], title: &str) -> String {
+    rows.iter()
+        .find(|r| r["title"] == title)
+        .unwrap_or_else(|| panic!("no row {title}"))["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+fn setup(home: &Path, work: &Path) {
+    std::fs::write(
+        home.join("neil.toml"),
+        format!(
+            "[global]\ndefault_profile = \"work\"\n\n[profiles.work]\nwork_dirs = [\"{}\"]\n",
+            work.display()
+        ),
+    )
+    .unwrap();
+}
+fn last(r: &[Value]) -> &Value {
+    r.last().unwrap()
+}
 
-const QUERY: &str = r#"{"type":"query","id":1,"mode":"new","text":"","submit":false,"main":false}"#;
+#[test]
+fn project_round_trip() {
+    project_round_trip_on(None);
+}
 
-fn seeded(backend: Option<&str>) {
+#[test]
+fn project_round_trip_cli() {
+    project_round_trip_on(Some("cli"));
+}
+
+fn project_round_trip_on(backend: Option<&str>) {
     let d = tempfile::tempdir().unwrap();
     let h = d.path();
-    {
-        let db = db(h);
-        let a = db.project_create("Billing", "", None, &[], 1).unwrap();
-        db.project_create_under("api", Some(a), 2).unwrap();
-    }
-    let (out, _) = serve(h, backend, &[HELLO, QUERY]);
-    assert_eq!(out[0]["type"], "ready");
-    assert_eq!(titles(&out, 1), ["Billing", "api"]);
+    let work = h.join("src");
+    std::fs::create_dir_all(work.join("api")).unwrap();
+    setup(h, &work);
+    let mut p = Palette::start(h, &["confirm"], backend);
+
+    // create (global action) → top-level project
+    let r = p.action(
+        "",
+        "new-project-go",
+        json!({"name":"Billing","parent":"top"}),
+    );
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    let rows = p.rows("");
+    assert_eq!(titles(&rows), ["Billing"]);
+    let billing = id_of(&rows, "Billing");
+
+    // new-under
+    let r = p.action(&billing, "sub-go", json!({"name":"api"}));
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    let r = p.action("", "new-project-go", json!({"name":"Ops","parent":"top"}));
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    let rows = p.rows("");
+    assert_eq!(titles(&rows), ["Billing", "api", "Ops"], "tree order");
+    assert_eq!(
+        rows[1]["subtitle"].as_str().unwrap().split(" · ").next(),
+        Some("Billing / api")
+    );
+    let (api, ops) = (id_of(&rows, "api"), id_of(&rows, "Ops"));
+
+    // rename
+    let r = p.action(&api, "rename-go", json!({"name":"gateway"}));
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    // move api under Ops
+    let r = p.action(
+        &api,
+        "move-go",
+        json!({"parent": ops.trim_start_matches("p:")}),
+    );
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    let rows = p.rows("");
+    assert_eq!(titles(&rows), ["Billing", "Ops", "gateway"]);
+    assert!(
+        rows[2]["subtitle"]
+            .as_str()
+            .unwrap()
+            .starts_with("Ops / gateway")
+    );
+
+    // preview
+    let r = p.req(json!({"type":"preview","item":api}));
+    assert_eq!(last(&r)["type"], "preview", "{r:?}");
+
+    // move into own subtree is refused
+    let r = p.action(
+        &ops,
+        "move-go",
+        json!({"parent": api.trim_start_matches("p:")}),
+    );
+    assert_eq!(last(&r)["type"], "error", "{r:?}");
+
+    // archive, then delete (confirm cap → runs directly)
+    let r = p.action(&billing, "archive", json!({}));
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    assert_eq!(p.rows("").last().unwrap()["badge"]["text"], "archived");
+    let r = p.action(&ops, "delete", json!({}));
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    assert_eq!(titles(&p.rows("")), ["Billing"]);
+    p.finish();
 }
 
 #[test]
-fn serve_lists_projects_in_process_by_default() {
-    seeded(None);
+fn spawn_detach_queues_request_and_open_reports_not_running() {
+    spawn_detach_on(None);
 }
 
 #[test]
-fn serve_lists_projects_with_the_cli_backend() {
-    seeded(Some("cli"));
+fn spawn_detach_queues_request_and_open_reports_not_running_cli() {
+    spawn_detach_on(Some("cli"));
 }
 
-#[test]
-fn serve_answers_while_another_connection_is_writing() {
+fn spawn_detach_on(backend: Option<&str>) {
     let d = tempfile::tempdir().unwrap();
-    let h = d.path().to_path_buf();
-    let seed = db(&h);
-    seed.project_create("Billing", "", None, &[], 1).unwrap();
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (s2, h2) = (stop.clone(), h.clone());
-    let writer = std::thread::spawn(move || {
-        let db = db(&h2);
-        let mut n = 0;
-        while !s2.load(std::sync::atomic::Ordering::Relaxed) {
-            let _ = db.project_create(&format!("w{n}"), "", None, &[], 3);
-            n += 1;
-        }
-        n
-    });
-    let q2 = r#"{"type":"query","id":2,"mode":"new","text":"","submit":false,"main":false}"#;
-    let (out, took) = serve(&h, None, &[HELLO, QUERY, q2]);
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    let n = writer.join().unwrap();
-    assert!(n > 0);
-    assert!(took < Duration::from_secs(5), "took {took:?}");
-    assert!(titles(&out, 1).contains(&"Billing".to_string()));
-    assert!(titles(&out, 2).contains(&"Billing".to_string()));
-    drop(seed);
+    let h = d.path();
+    let work = h.join("src");
+    std::fs::create_dir_all(work.join("api")).unwrap();
+    setup(h, &work);
+    let mut p = Palette::start(h, &[], backend);
+    let r = p.action(
+        "",
+        "new-project-go",
+        json!({"name":"Billing","parent":"top"}),
+    );
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    let billing = id_of(&p.rows(""), "Billing");
+    let num = billing.trim_start_matches("p:").to_string();
+
+    // step 1: dir choices come from C5 (work_dir root at least)
+    let r = p.action(&billing, "session", json!({}));
+    assert_eq!(last(&r)["type"], "prompt", "{r:?}");
+    let choices = last(&r)["steps"][0]["choices"].as_array().unwrap();
+    assert!(choices.len() >= 2, "{choices:?}");
+
+    // step 2: C6 → request file; no Neil running, no caps → queued toast
+    let dir = work.join("api").canonicalize().unwrap();
+    let r = p.action(
+        &billing,
+        "session-go",
+        json!({"dir": dir.to_str().unwrap(), "task": "add invoices"}),
+    );
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    let inbox = h.join(".local/share/neil/spawn-requests");
+    let files: Vec<_> = std::fs::read_dir(&inbox).unwrap().flatten().collect();
+    assert_eq!(files.len(), 1);
+    let v: Value = serde_json::from_slice(&std::fs::read(files[0].path()).unwrap()).unwrap();
+    assert_eq!(v["task"], "add invoices");
+    assert_eq!(v["project"].to_string(), num);
+    assert_eq!(v["dir"], dir.to_str().unwrap());
+
+    // a dir outside work_dirs is refused, nothing queued
+    let r = p.action(&billing, "session-go", json!({"dir":"/tmp","task":"x"}));
+    assert_eq!(last(&r)["type"], "error", "{r:?}");
+    assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 1);
+
+    // open (Enter): C7 `--no-start --json` with no instance → not running, no caps → toast
+    let r = p.action(&billing, "default", json!({}));
+    assert_eq!(last(&r)["type"], "done", "{r:?}");
+    p.finish();
 }

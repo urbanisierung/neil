@@ -45,8 +45,10 @@ Default: the unnamed instance.
 
 ## Maintainers
 
-`scripts/palette-hash.sh --write` after any change under `plugins/magic-palette/` or a version
-bump (updates plugin.toml, the shim and `palette-index.toml`); CI runs `--check`.
+`scripts/palette-hash.sh --write` after any change under `plugins/magic-palette/` (re-hashes into
+`palette-index.toml`); `--bump` for a plugin release (plugin version + shim `NEED` = workspace
+version). The plugin version is independent of Cargo.toml, so release-plz's version-only release PR
+keeps CI green; CI runs `--check`.
 The plugin talks to neil only through the CLI JSON contract in
 `docs/plans/magic-palette-plugin.md` (C1–C9).
 
