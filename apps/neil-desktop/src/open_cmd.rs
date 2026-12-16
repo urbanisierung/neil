@@ -48,6 +48,17 @@ fn start_here(no_start: bool, ui: crate::tui_launch::Ui) -> bool {
     !no_start && ui == crate::tui_launch::Ui::Tui
 }
 
+/// Leave `link` in `dir`'s inbox; whether a running instance owns `dir`.
+pub fn post_link(link: &str, dir: &Path) -> Result<(Link, bool)> {
+    let l = Link::parse(link).map_err(|e| anyhow!("{e}"))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    deeplink::post(dir, &l, now)
+        .map_err(|e| anyhow!("cannot leave the link in {}: {e}", dir.display()))?;
+    Ok((l, running(dir)))
+}
+
 pub fn run(
     link: &str,
     dir: &Path,
@@ -56,12 +67,7 @@ pub fn run(
     ui: crate::tui_launch::Ui,
     json: bool,
 ) -> Result<Opened> {
-    let l = Link::parse(link).map_err(|e| anyhow!("{e}"))?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    deeplink::post(dir, &l, now)
-        .map_err(|e| anyhow!("cannot leave the link in {}: {e}", dir.display()))?;
+    let (l, is_running) = post_link(link, dir)?;
     let name = instance.map_or("Neil".to_string(), |n| format!("Neil instance {n:?}"));
     let say = |delivered: bool, text: String| {
         if json {
@@ -73,7 +79,7 @@ pub fn run(
             println!("{text}");
         }
     };
-    if running(dir) {
+    if is_running {
         say(
             true,
             format!(

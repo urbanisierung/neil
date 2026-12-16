@@ -40,6 +40,43 @@ fn check_dir(cfg: &Config, profile: &str, dir: &Path) -> Result<PathBuf> {
     neil_core::local::resolve_local_dir(dir, &roots, home.as_deref()).map_err(|e| anyhow!("{e}"))
 }
 
+/// What [`post`] left behind.
+pub struct Posted {
+    pub id: String,
+    pub running: bool,
+    pub instance: String,
+}
+
+/// Check the request and leave it in the inbox of `data` (C6); `db` is that dir's database.
+pub fn post(
+    cfg: &Config,
+    db: &neil_storage::Db,
+    data: &Path,
+    profile: Option<&str>,
+    project: i64,
+    dir: &Path,
+    task: &str,
+) -> Result<Posted> {
+    if task.trim().is_empty() {
+        return Err(anyhow!("--task is empty"));
+    }
+    let p = db
+        .project_get(project)?
+        .ok_or_else(|| anyhow!("no project {project} (see `neil project list`)"))?;
+    let fallback = wire::resolve_profile(cfg, None)?;
+    let prof = profile_for(cfg, profile, &p, &fallback);
+    let dir = check_dir(cfg, &prof, dir)?;
+    let t = now();
+    let req = Request::new(p.id, dir, task.to_string(), profile.map(str::to_string), t);
+    let id = spawn_inbox::post(data, &req, t)
+        .map_err(|e| anyhow!("cannot leave the request in {}: {e}", data.display()))?;
+    Ok(Posted {
+        id,
+        running: crate::open_cmd::running(data),
+        instance: neil_core::config::instance().unwrap_or("main").to_string(),
+    })
+}
+
 /// `neil spawn --local --detach --project ID --dir PATH --task TEXT [--json]`.
 pub fn detach(
     cfg: &Config,
@@ -56,18 +93,11 @@ pub fn detach(
     neil_storage::private_data_dir(&data)
         .map_err(|e| anyhow!("cannot create {}: {e}", data.display()))?;
     let db = neil_storage::Db::open(&data.join("neil.db"))?;
-    let p = db
-        .project_get(project)?
-        .ok_or_else(|| anyhow!("no project {project} (see `neil project list`)"))?;
-    let fallback = wire::resolve_profile(cfg, None)?;
-    let prof = profile_for(cfg, profile, &p, &fallback);
-    let dir = check_dir(cfg, &prof, dir)?;
-    let t = now();
-    let req = Request::new(p.id, dir, task.to_string(), profile.map(str::to_string), t);
-    let id = spawn_inbox::post(&data, &req, t)
-        .map_err(|e| anyhow!("cannot leave the request in {}: {e}", data.display()))?;
-    let running = crate::open_cmd::running(&data);
-    let instance = neil_core::config::instance().unwrap_or("main");
+    let Posted {
+        id,
+        running,
+        instance,
+    } = post(cfg, &db, &data, profile, project, dir, task)?;
     if json {
         println!(
             "{}",
@@ -213,7 +243,7 @@ mod tests {
         // C5: the folder of the project's local session comes first.
         let row = w.db.project_get(p).unwrap().unwrap();
         let roots = projects_cmd::profile_roots(&w.cfg, "work");
-        let hits = projects_cmd::project_dirs(&w, &row, &roots).unwrap();
+        let hits = projects_cmd::project_dirs(&w.db, &row, &roots).unwrap();
         assert_eq!(hits[0].source, "recent", "{hits:?}");
         assert_eq!(hits[0].path, work.join("api").canonicalize().unwrap());
         assert_eq!(hits[0].label, "api");

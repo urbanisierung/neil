@@ -49,3 +49,7 @@ Default: the unnamed instance.
 bump (updates plugin.toml, the shim and `palette-index.toml`); CI runs `--check`.
 The plugin talks to neil only through the CLI JSON contract in
 `docs/plans/magic-palette-plugin.md` (C1–C9).
+
+## Backend
+
+`neil palette serve` reads and writes neil storage in-process (no subprocess per request) and works while the Neil UI runs on the same data dir. Set `NEIL_PALETTE_BACKEND=cli` to use the `neil` CLI instead (also the automatic fallback when the database cannot be opened).

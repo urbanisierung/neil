@@ -12,7 +12,7 @@ Refs: magic `docs/plugins/{AGENT,manifest,protocol,testing,publishing}.md`; neil
 | # | decision | why |
 |---|---|---|
 | D1 | runtime `exec`; `exec = ["sh", "./neil-palette.sh"]`; shim finds `neil`, runs `neil palette serve` | argv0 must be sh/bash/python3/node/deno/bun or in-dir path. neil binary = no python dep, typed serde, cargo tests |
-| D2 | `neil palette serve` (hidden subcmd) talks to Neil **only via CLI JSON contract** below: subprocess `current_exe()` + global flags | lanes decouple; P testable with fake `NEIL_BIN`; no DB handle held by long-lived plugin proc |
+| D2 | `neil palette serve` (hidden subcmd) answers the contract below **in-process** from neil storage (`palette/store.rs`: same functions as the CLI cmds, DB opened lazily in a worker, 5 s budget, no data-dir lock taken, WAL + busy timeouts so a running UI is unaffected); fallback `CliNeil` (subprocess `current_exe()` + `--instance`) via `NEIL_PALETTE_BACKEND=cli` or when the DB/config/instance cannot be had in-process | no process per request; contract and fake-`NEIL_BIN` tests unchanged |
 | D3 | plugin name `neil`, version = neil crate version. Modes: `projects` prefix `np`, `new` prefix `nn` | not in RESERVED `a c h i k m n o s t u v w y z`; not kaihuman `b p r g gw f x d q j id`; not `gh cr dk` |
 | D4 | start session = **post request file** to running instance inbox `<data dir>/spawn-requests/`; no instance → plugin opens terminal running `neil` (TUI consumes queued request) | nothing blocks: CLI only writes a file. `neil spawn` w/o detach hosts session till exit = blocks |
 | D5 | consumer lives in app services (not TUI view) → works in TUI and `--headless` | |

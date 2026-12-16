@@ -36,10 +36,14 @@ fn activity(w: &Wire, r: &str) -> Result<ActivityRow> {
 }
 
 fn account_ok(w: &Wire, a: &str) -> Result<()> {
-    if neil_core::config::profile(&w.cfg, a).is_none() {
+    account_ok_cfg(&w.cfg, a)
+}
+
+fn account_ok_cfg(cfg: &neil_core::config::Config, a: &str) -> Result<()> {
+    if neil_core::config::profile(cfg, a).is_none() {
         bail!(
             "unknown account {a:?} (defined: {})",
-            neil_core::config::profile_names(&w.cfg).join(", ")
+            neil_core::config::profile_names(cfg).join(", ")
         );
     }
     Ok(())
@@ -120,20 +124,86 @@ pub fn tree(all: Vec<ProjectRow>) -> Vec<TreeItem> {
 }
 
 fn project_by_id(w: &Wire, id: i64) -> Result<ProjectRow> {
-    w.db.project_get(id)?
+    project_by_id_db(&w.db, id)
+}
+
+pub fn project_by_id_db(db: &neil_storage::Db, id: i64) -> Result<ProjectRow> {
+    db.project_get(id)?
         .ok_or_else(|| anyhow!("no project {id} (see `neil project list`)"))
+}
+
+/// C1: the rows `neil project list --json` prints.
+pub fn list_json(db: &neil_storage::Db) -> Result<Vec<serde_json::Value>> {
+    let mut v = vec![];
+    for t in &tree(db.projects_all()?) {
+        let p = &t.row;
+        let n = db.activities(ActivityScope::Project(p.id))?.len();
+        v.push(serde_json::json!({"id": p.id, "name": p.name,
+            "parent_id": p.parent_id, "depth": t.depth, "path": t.path,
+            "note": p.note, "account": p.account, "repos": p.repos,
+            "archived": p.archived_at.is_some(), "children": t.children,
+            "activities": n}));
+    }
+    Ok(v)
+}
+
+/// `neil project new`: every rule (account, repo pattern, depth) lives here and in storage.
+pub fn create_project(
+    db: &neil_storage::Db,
+    cfg: &neil_core::config::Config,
+    name: &str,
+    parent: Option<i64>,
+    repo: &[String],
+    account: Option<&str>,
+    note: Option<String>,
+) -> Result<i64> {
+    if let Some(a) = account {
+        account_ok_cfg(cfg, a)?;
+    }
+    Ok(match parent {
+        None => db.project_create(name, &note.unwrap_or_default(), account, repo, now())?,
+        Some(par) => {
+            // Checked before the row exists, so a bad pattern leaves nothing behind.
+            if let Some(r) = repo
+                .iter()
+                .find(|r| !neil_core::project::valid_repo_pattern(r))
+            {
+                bail!("invalid repository pattern {r:?} (owner/name or owner/*)");
+            }
+            let id = db.project_create_under(name, Some(par), now())?;
+            if let Some(n) = note.filter(|n| !n.is_empty()) {
+                db.project_set_note(id, &n)?;
+            }
+            if account.is_some() {
+                db.project_set_account(id, account)?;
+            }
+            if !repo.is_empty() {
+                db.project_set_repos(id, repo)?;
+            }
+            id
+        }
+    })
 }
 
 /// The profile a local session of `p` runs under: `--profile`, else the project's account
 /// (when defined), else the active profile.
 pub fn session_profile(w: &Wire, flag: Option<&str>, p: &ProjectRow) -> String {
+    session_profile_with(&w.cfg, flag, p, &w.orchestrator.active_profile())
+}
+
+pub fn session_profile_with(
+    cfg: &neil_core::config::Config,
+    flag: Option<&str>,
+    p: &ProjectRow,
+    active: &str,
+) -> String {
     flag.map(str::to_string)
         .or_else(|| {
             p.account
                 .clone()
-                .filter(|a| neil_core::config::profile(&w.cfg, a).is_some())
+                .filter(|a| neil_core::config::profile(cfg, a).is_some())
         })
-        .unwrap_or_else(|| w.orchestrator.active_profile())
+        .unwrap_or_else(|| active.to_string())
 }
 
 /// The folders local sessions of `profile` may run in (its `work_dirs`, else home).
@@ -221,7 +291,11 @@ fn checkouts_under(root: &std::path::Path) -> Vec<PathBuf> {
 /// Candidate working folders for a local session of `p` (C5), best first, at most
 /// [`MAX_DIRS`], each canonical, existing and inside `roots`: the folders of its local
 /// sessions (newest first), checkouts whose `origin` matches its repositories, the roots.
-pub fn project_dirs(w: &Wire, p: &ProjectRow, roots: &[PathBuf]) -> Result<Vec<DirHit>> {
+pub fn project_dirs(
+    db: &neil_storage::Db,
+    p: &ProjectRow,
+    roots: &[PathBuf],
+) -> Result<Vec<DirHit>> {
     let home = crate::tools::user_home();
     let ok =
         |d: &std::path::Path| neil_core::local::resolve_local_dir(d, roots, home.as_deref()).ok();
@@ -253,14 +327,14 @@ pub fn project_dirs(w: &Wire, p: &ProjectRow, roots: &[PathBuf]) -> Result<Vec<D
             });
         }
     };
-    let mut acts = w.db.activities(ActivityScope::Project(p.id))?;
+    let mut acts = db.activities(ActivityScope::Project(p.id))?;
     acts.retain(|a| a.kind == ActivityKind::Local);
     acts.sort_by_key(|a| std::cmp::Reverse((a.updated_at, a.id)));
     for a in acts {
         let Ok(sid) = a.key.parse::<neil_core::SessionId>() else {
             continue;
         };
-        let dir = w.db.get_session(&sid).ok().and_then(|r| r.work_dir);
+        let dir = db.get_session(&sid).ok().and_then(|r| r.work_dir);
         if let Some(d) = dir.as_deref().and_then(|d| ok(std::path::Path::new(d))) {
             let l = label(&d);
             push(&mut out, d, l, "recent");
@@ -298,16 +372,7 @@ pub fn run_project(w: &Wire, c: ProjectCmd, profile: Option<&str>) -> Result<Exi
         ProjectCmd::List { json } => {
             let items = tree(w.db.projects_all()?);
             if json {
-                let mut v = vec![];
-                for t in &items {
-                    let p = &t.row;
-                    let n = w.db.activities(ActivityScope::Project(p.id))?.len();
-                    v.push(serde_json::json!({"id": p.id, "name": p.name,
-                        "parent_id": p.parent_id, "depth": t.depth, "path": t.path,
-                        "note": p.note, "account": p.account, "repos": p.repos,
-                        "archived": p.archived_at.is_some(), "children": t.children,
-                        "activities": n}));
-                }
+                let v = list_json(&w.db)?;
                 writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
             } else {
                 for t in items {
@@ -340,38 +405,15 @@ pub fn run_project(w: &Wire, c: ProjectCmd, profile: Option<&str>) -> Result<Exi
             account,
             note,
         } => {
-            if let Some(a) = &account {
-                account_ok(w, a)?;
-            }
-            let id = match parent {
-                None => w.db.project_create(
-                    &name,
-                    &note.unwrap_or_default(),
-                    account.as_deref(),
-                    &repo,
-                    now(),
-                )?,
-                Some(par) => {
-                    // Checked before the row exists, so a bad pattern leaves nothing behind.
-                    if let Some(r) = repo
-                        .iter()
-                        .find(|r| !neil_core::project::valid_repo_pattern(r))
-                    {
-                        bail!("invalid repository pattern {r:?} (owner/name or owner/*)");
-                    }
-                    let id = w.db.project_create_under(&name, Some(par), now())?;
-                    if let Some(n) = note.filter(|n| !n.is_empty()) {
-                        w.db.project_set_note(id, &n)?;
-                    }
-                    if account.is_some() {
-                        w.db.project_set_account(id, account.as_deref())?;
-                    }
-                    if !repo.is_empty() {
-                        w.db.project_set_repos(id, &repo)?;
-                    }
-                    id
-                }
-            };
+            let id = create_project(
+                &w.db,
+                &w.cfg,
+                &name,
+                parent,
+                &repo,
+                account.as_deref(),
+                note,
+            )?;
             writeln!(out, "{id}")?;
         }
         ProjectCmd::Move { id, parent_id } => {
@@ -383,7 +425,7 @@ pub fn run_project(w: &Wire, c: ProjectCmd, profile: Option<&str>) -> Result<Exi
         ProjectCmd::Dirs { id, json } => {
             let p = project_by_id(w, id)?;
             let prof = session_profile(w, profile, &p);
-            let hits = project_dirs(w, &p, &profile_roots(&w.cfg, &prof))?;
+            let hits = project_dirs(&w.db, &p, &profile_roots(&w.cfg, &prof))?;
             if json {
                 writeln!(out, "{}", serde_json::to_string_pretty(&hits)?)?;
             } else {

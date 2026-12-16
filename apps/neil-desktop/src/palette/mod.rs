@@ -1,9 +1,10 @@
 //! `neil palette serve`: the neil plugin for the `magic` command palette (protocol v1).
-//! Lives in the plugin dir `plugins/magic-palette`; talks to Neil only through the CLI
-//! contract in `backend` (docs/MAGIC.md).
+//! Lives in the plugin dir `plugins/magic-palette`; talks to Neil only through the `Neil`
+//! contract in `backend` (C1–C9), answered in-process by `store` (CLI fallback, docs/MAGIC.md).
 
 pub mod backend;
 pub mod proto;
+pub mod store;
 pub mod ui;
 
 use backend::Neil;
@@ -21,11 +22,11 @@ pub enum PaletteCmd {
 pub fn run(cmd: PaletteCmd) -> std::process::ExitCode {
     match cmd {
         PaletteCmd::Serve => {
-            let neil = backend::CliNeil::from_env();
+            let neil = store::default_backend();
             match serve(
                 std::io::BufReader::new(std::io::stdin()),
                 std::io::stdout(),
-                &neil,
+                &*neil,
             ) {
                 Ok(()) => std::process::ExitCode::SUCCESS,
                 Err(e) => {
