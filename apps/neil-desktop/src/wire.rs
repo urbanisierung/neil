@@ -744,6 +744,17 @@ pub fn build_wire_in(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) 
     wire_from(cfg, dir, backend, profile, true)
 }
 
+/// A wire on `backend` and the data dir `dir`, for tests (no bridges).
+#[cfg(test)]
+pub(crate) fn wire_for_test(
+    cfg: Config,
+    dir: &Path,
+    backend: Arc<dyn SessionBackend>,
+) -> Result<Wire> {
+    let profile = resolve_profile(&cfg, None)?;
+    wire_from(cfg, dir, backend, profile, false)
+}
+
 fn wire_from(
     cfg: Config,
     dir: &Path,

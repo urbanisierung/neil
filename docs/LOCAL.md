@@ -48,6 +48,32 @@ dir = "~/src/acme/api"   # only with where = "local"; absent = first work_dirs e
 prompt = "Run make test and fix failures"
 ```
 
+## Queue a local session (`--detach`)
+
+```sh
+neil spawn --local --detach --project 3 --dir ~/src/acme/api --task "fix the tests" [--json]
+```
+
+Used by the magic palette plugin (docs/MAGIC.md). It checks that the project exists, that the
+directory passes the `work_dirs` rule and that the task is not empty. Then it writes a request
+and returns at once; it builds no wire and starts no `claude`. With `--json`:
+`{"queued":true,"running":true,"instance":"main","request":"<id>"}`. `running` is whether the
+data-dir lock is held; `instance` is `main` or the instance name. Exit 0 even when nothing runs
+(the request waits 5 minutes); exit 1 when a check fails.
+
+The request is `<data dir>/spawn-requests/<ts>-<pid>-<n>.json`: mode 0600, written to a temp
+file and renamed, at most 64 KiB:
+`{"v":1,"project":3,"dir":"/abs","task":"...","profile":null,"created":1765800000}`.
+
+The running instance (terminal UI or `--headless`) reads its own inbox every second, oldest
+first, and deletes each file as it reads it. It drops a request that is older than 5 minutes,
+not mode 0600, owned by another uid than the inbox folder, not a regular file, bad JSON or
+version, or has an empty task. At most 16 per pass. For the rest it checks the directory against
+`work_dirs` again (the rule of `neil spawn`), starts a local session and files it into the
+project. A refusal is logged and shown as a desktop notification. Neil never reads another
+instance's data dir. The trust is that of running `neil spawn` yourself: whoever can write 0600
+files in your data dir can already do that.
+
 ## Configure (per profile)
 
 ```toml

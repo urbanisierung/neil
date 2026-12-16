@@ -1,0 +1,10 @@
+schema = 1
+name = "neil"
+
+[[plugin]]
+name = "neil"
+path = "plugins/magic-palette"
+runtime = "exec"
+summary = "Neil: new local session in a project, manage projects, open Neil"
+version = "0.2.0"
+sha256 = "a4dee678c6ed53f10e4df3eda85816fd076270f1e511e82219f798477a9e43c6"

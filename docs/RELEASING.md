@@ -22,6 +22,13 @@ setup it needs from the owner.
   (so a wrong secret key stops the release), adds a GitHub build provenance attestation
   (`actions/attest-build-provenance`) and uploads. Assets are never replaced (no
   `--clobber`); a release that already has assets is refused.
+- `sign` (and so `publish`) runs only when every required target built. A failed or
+  cancelled required leg leaves the release a draft: re-run release-build by hand for
+  the tag (Actions -> release-build -> Run workflow). `x86_64-apple-darwin` is optional
+  and is simply absent when it fails. The size budget step reports only (as in perf.yml).
+- release-plz processes only `neil-desktop`; all crates inherit its version. A new crate
+  needs no release-plz entry except `changelog_include` (ci.yml checks it with
+  `scripts/check-release-config.sh`).
 - `neil update` checks the signature with the key compiled into the binary, before it
   extracts anything, and fails closed. The installers check it with `minisign`.
 

@@ -28,7 +28,7 @@ pub fn instance_for(flag: Option<&str>, link: Option<&str>) -> Result<Option<Str
 }
 
 /// Is the instance that owns `dir` running? (The try-lock the app itself takes.)
-fn running(dir: &Path) -> bool {
+pub(crate) fn running(dir: &Path) -> bool {
     std::fs::create_dir_all(dir).is_ok() && neil_storage::AppLock::acquire(dir).is_err()
 }
 
@@ -48,24 +48,44 @@ fn start_here(no_start: bool, ui: crate::tui_launch::Ui) -> bool {
     !no_start && ui == crate::tui_launch::Ui::Tui
 }
 
-pub fn run(
-    link: &str,
-    dir: &Path,
-    instance: Option<&str>,
-    no_start: bool,
-    ui: crate::tui_launch::Ui,
-) -> Result<Opened> {
+/// Leave `link` in `dir`'s inbox; whether a running instance owns `dir`.
+pub fn post_link(link: &str, dir: &Path) -> Result<(Link, bool)> {
     let l = Link::parse(link).map_err(|e| anyhow!("{e}"))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     deeplink::post(dir, &l, now)
         .map_err(|e| anyhow!("cannot leave the link in {}: {e}", dir.display()))?;
+    Ok((l, running(dir)))
+}
+
+pub fn run(
+    link: &str,
+    dir: &Path,
+    instance: Option<&str>,
+    no_start: bool,
+    ui: crate::tui_launch::Ui,
+    json: bool,
+) -> Result<Opened> {
+    let (l, is_running) = post_link(link, dir)?;
     let name = instance.map_or("Neil".to_string(), |n| format!("Neil instance {n:?}"));
-    if running(dir) {
-        println!(
-            "{name} is running; it will show {} within a second.",
-            l.url()
+    let say = |delivered: bool, text: String| {
+        if json {
+            println!(
+                "{}",
+                serde_json::json!({"delivered": delivered, "running": delivered})
+            );
+        } else {
+            println!("{text}");
+        }
+    };
+    if is_running {
+        say(
+            true,
+            format!(
+                "{name} is running; it will show {} within a second.",
+                l.url()
+            ),
         );
         return Ok(Opened::Running);
     }
@@ -77,7 +97,10 @@ pub fn run(
     } else {
         "nothing was started: this is not a terminal (run `neil open` from one, or start `neil`)"
     };
-    println!("{name} is not running; the link waits for it (5 minutes); {why}.");
+    say(
+        false,
+        format!("{name} is not running; the link waits for it (5 minutes); {why}."),
+    );
     Ok(Opened::Waiting)
 }
 

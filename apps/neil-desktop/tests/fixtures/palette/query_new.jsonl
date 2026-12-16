@@ -1,0 +1,4 @@
+> {"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":["terminal","clipboard","confirm","preview"]}
+> {"type":"query","id":1,"mode":"new","text":"","submit":false,"main":false}
+< {"type":"ready","v":1}
+< {"empty_text":"No projects","id":1,"items":[{"icon":"▸","id":"n:1","score":2.0,"subtitle":"Billing · 2 activities","title":"Billing"},{"icon":"·","id":"n:2","score":1.0,"subtitle":"Billing / api · 4 activities","title":"api"}],"more":false,"type":"items"}

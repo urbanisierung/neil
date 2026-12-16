@@ -1,7 +1,8 @@
 //! CEL rule evaluation per event / per session.
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 use neil_core::{Event, Light, SessionId, config::load_str};
 use neil_rules::{Rules, SessionFacts};
+use std::hint::black_box;
 use time::OffsetDateTime;
 
 fn facts(i: usize, state: &str) -> SessionFacts {

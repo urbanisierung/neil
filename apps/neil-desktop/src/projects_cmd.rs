@@ -36,10 +36,14 @@ fn activity(w: &Wire, r: &str) -> Result<ActivityRow> {
 }
 
 fn account_ok(w: &Wire, a: &str) -> Result<()> {
-    if neil_core::config::profile(&w.cfg, a).is_none() {
+    account_ok_cfg(&w.cfg, a)
+}
+
+fn account_ok_cfg(cfg: &neil_core::config::Config, a: &str) -> Result<()> {
+    if neil_core::config::profile(cfg, a).is_none() {
         bail!(
             "unknown account {a:?} (defined: {})",
-            neil_core::config::profile_names(&w.cfg).join(", ")
+            neil_core::config::profile_names(cfg).join(", ")
         );
     }
     Ok(())
@@ -67,27 +71,318 @@ fn json_activity(a: &ActivityRow) -> serde_json::Value {
     })
 }
 
-pub fn run_project(w: &Wire, c: ProjectCmd) -> Result<ExitCode> {
+/// One project of [`tree`]: the row and where it sits.
+pub struct TreeItem {
+    pub row: ProjectRow,
+    pub depth: usize,
+    /// Ancestor names and its own, joined ` / `.
+    pub path: String,
+    /// Direct sub-projects.
+    pub children: usize,
+}
+
+/// Every project in tree order: parents before their sub-projects, siblings by `ord,id`
+/// (the order `projects_all` gives). A project whose parent is missing counts as top level;
+/// one in a (malformed) loop comes last, at depth 0.
+pub fn tree(all: Vec<ProjectRow>) -> Vec<TreeItem> {
+    use std::collections::{HashMap, HashSet};
+    let ids: HashSet<_> = all.iter().map(|p| p.id).collect();
+    let parent = |p: &ProjectRow| p.parent_id.filter(|x| ids.contains(x) && *x != p.id);
+    let pairs: Vec<_> = all.iter().map(|p| (p.id, parent(p))).collect();
+    let mut kids: HashMap<i64, usize> = HashMap::new();
+    for (_, p) in &pairs {
+        if let Some(p) = p {
+            *kids.entry(*p).or_default() += 1;
+        }
+    }
+    let by_id: HashMap<_, _> = all.iter().map(|p| (p.id, p)).collect();
+    let mut order: Vec<i64> = vec![];
+    for (id, p) in &pairs {
+        if p.is_none() {
+            order.extend(neil_core::project::subtree(&pairs, *id));
+        }
+    }
+    let seen: HashSet<_> = order.iter().copied().collect();
+    order.extend(all.iter().map(|p| p.id).filter(|i| !seen.contains(i)));
+    let mut out: Vec<TreeItem> = vec![];
+    let mut at: HashMap<i64, (usize, String)> = HashMap::new();
+    for id in order {
+        let row = by_id[&id].clone();
+        let (depth, path) = match parent(&row).and_then(|p| at.get(&p)) {
+            Some((d, path)) => (d + 1, format!("{path} / {}", row.name)),
+            None => (0, row.name.clone()),
+        };
+        at.insert(id, (depth, path.clone()));
+        out.push(TreeItem {
+            children: kids.get(&id).copied().unwrap_or(0),
+            row,
+            depth,
+            path,
+        });
+    }
+    out
+}
+
+fn project_by_id(w: &Wire, id: i64) -> Result<ProjectRow> {
+    project_by_id_db(&w.db, id)
+}
+
+pub fn project_by_id_db(db: &neil_storage::Db, id: i64) -> Result<ProjectRow> {
+    db.project_get(id)?
+        .ok_or_else(|| anyhow!("no project {id} (see `neil project list`)"))
+}
+
+/// C1: the rows `neil project list --json` prints.
+pub fn list_json(db: &neil_storage::Db) -> Result<Vec<serde_json::Value>> {
+    let mut v = vec![];
+    for t in &tree(db.projects_all()?) {
+        let p = &t.row;
+        let n = db.activities(ActivityScope::Project(p.id))?.len();
+        v.push(serde_json::json!({"id": p.id, "name": p.name,
+            "parent_id": p.parent_id, "depth": t.depth, "path": t.path,
+            "note": p.note, "account": p.account, "repos": p.repos,
+            "archived": p.archived_at.is_some(), "children": t.children,
+            "activities": n}));
+    }
+    Ok(v)
+}
+
+/// `neil project new`: every rule (account, repo pattern, depth) lives here and in storage.
+pub fn create_project(
+    db: &neil_storage::Db,
+    cfg: &neil_core::config::Config,
+    name: &str,
+    parent: Option<i64>,
+    repo: &[String],
+    account: Option<&str>,
+    note: Option<String>,
+) -> Result<i64> {
+    if let Some(a) = account {
+        account_ok_cfg(cfg, a)?;
+    }
+    Ok(match parent {
+        None => db.project_create(name, &note.unwrap_or_default(), account, repo, now())?,
+        Some(par) => {
+            // Checked before the row exists, so a bad pattern leaves nothing behind.
+            if let Some(r) = repo
+                .iter()
+                .find(|r| !neil_core::project::valid_repo_pattern(r))
+            {
+                bail!("invalid repository pattern {r:?} (owner/name or owner/*)");
+            }
+            let id = db.project_create_under(name, Some(par), now())?;
+            if let Some(n) = note.filter(|n| !n.is_empty()) {
+                db.project_set_note(id, &n)?;
+            }
+            if account.is_some() {
+                db.project_set_account(id, account)?;
+            }
+            if !repo.is_empty() {
+                db.project_set_repos(id, repo)?;
+            }
+            id
+        }
+    })
+}
+
+/// The profile a local session of `p` runs under: `--profile`, else the project's account
+/// (when defined), else the active profile.
+pub fn session_profile(w: &Wire, flag: Option<&str>, p: &ProjectRow) -> String {
+    session_profile_with(&w.cfg, flag, p, &w.orchestrator.active_profile())
+}
+
+pub fn session_profile_with(
+    cfg: &neil_core::config::Config,
+    flag: Option<&str>,
+    p: &ProjectRow,
+    active: &str,
+) -> String {
+    flag.map(str::to_string)
+        .or_else(|| {
+            p.account
+                .clone()
+                .filter(|a| neil_core::config::profile(cfg, a).is_some())
+        })
+        .unwrap_or_else(|| active.to_string())
+}
+
+/// The folders local sessions of `profile` may run in (its `work_dirs`, else home).
+pub fn profile_roots(cfg: &neil_core::config::Config, profile: &str) -> Vec<PathBuf> {
+    let home = crate::tools::user_home();
+    let wd = neil_core::config::profile(cfg, profile)
+        .map(|p| p.work_dirs.clone())
+        .unwrap_or_default();
+    neil_core::local::local_roots(&wd, home.as_deref())
+}
+
+/// A candidate working folder (C5).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct DirHit {
+    pub path: PathBuf,
+    pub label: String,
+    /// `recent`, `repo` or `work_dir`.
+    pub source: &'static str,
+}
+
+/// Most candidates [`project_dirs`] gives.
+pub const MAX_DIRS: usize = 20;
+
+/// `owner/name` of the `origin` remote in `<dir>/.git/config` (read, never run git).
+fn origin_slug(dir: &std::path::Path) -> Option<String> {
+    let cfg = std::fs::read_to_string(dir.join(".git").join("config")).ok()?;
+    let mut in_origin = false;
+    for l in cfg.lines().map(str::trim) {
+        if l.starts_with('[') {
+            in_origin = l == "[remote \"origin\"]";
+        } else if in_origin
+            && let Some((k, v)) = l.split_once('=')
+            && k.trim() == "url"
+        {
+            let (_, o, n) = neil_core::checkout::parse_remote(v.trim())?;
+            return Some(format!("{o}/{n}"));
+        }
+    }
+    None
+}
+
+/// Does `slug` match a project repo pattern (`owner/name` or `owner/*`, any case)?
+fn repo_match(patterns: &[String], slug: &str) -> bool {
+    let slug = slug.to_ascii_lowercase();
+    patterns.iter().any(|p| {
+        let p = p.to_ascii_lowercase();
+        match p.strip_suffix("/*") {
+            Some(owner) => slug.split_once('/').is_some_and(|(o, _)| o == owner),
+            None => p == slug,
+        }
+    })
+}
+
+/// Git checkouts one or two levels under `root` (a root that is one counts too).
+fn checkouts_under(root: &std::path::Path) -> Vec<PathBuf> {
+    let is_co = |p: &std::path::Path| p.join(".git").is_dir();
+    let subdirs = |p: &std::path::Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(p)
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                    .map(|e| e.path())
+                    .take(500)
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort();
+        v
+    };
+    let mut out = vec![];
+    if is_co(root) {
+        out.push(root.to_path_buf());
+    }
+    for a in subdirs(root) {
+        if is_co(&a) {
+            out.push(a);
+            continue;
+        }
+        out.extend(subdirs(&a).into_iter().filter(|b| is_co(b)));
+    }
+    out
+}
+
+/// Candidate working folders for a local session of `p` (C5), best first, at most
+/// [`MAX_DIRS`], each canonical, existing and inside `roots`: the folders of its local
+/// sessions (newest first), checkouts whose `origin` matches its repositories, the roots.
+pub fn project_dirs(
+    db: &neil_storage::Db,
+    p: &ProjectRow,
+    roots: &[PathBuf],
+) -> Result<Vec<DirHit>> {
+    let home = crate::tools::user_home();
+    let ok =
+        |d: &std::path::Path| neil_core::local::resolve_local_dir(d, roots, home.as_deref()).ok();
+    let canon_roots: Vec<PathBuf> = roots.iter().filter_map(|r| ok(r)).collect();
+    let label = |d: &std::path::Path| {
+        canon_roots
+            .iter()
+            .filter_map(|r| d.strip_prefix(r).ok())
+            .map(|rel| rel.display().to_string())
+            .find(|s| !s.is_empty())
+            .or_else(|| {
+                let h = home.as_deref()?;
+                let rel = d.strip_prefix(h).ok()?;
+                Some(
+                    format!("~/{}", rel.display())
+                        .trim_end_matches('/')
+                        .to_string(),
+                )
+            })
+            .unwrap_or_else(|| d.display().to_string())
+    };
+    let mut out: Vec<DirHit> = vec![];
+    let push = |out: &mut Vec<DirHit>, path: PathBuf, label: String, source| {
+        if out.len() < MAX_DIRS && !out.iter().any(|h| h.path == path) {
+            out.push(DirHit {
+                path,
+                label,
+                source,
+            });
+        }
+    };
+    let mut acts = db.activities(ActivityScope::Project(p.id))?;
+    acts.retain(|a| a.kind == ActivityKind::Local);
+    acts.sort_by_key(|a| std::cmp::Reverse((a.updated_at, a.id)));
+    for a in acts {
+        let Ok(sid) = a.key.parse::<neil_core::SessionId>() else {
+            continue;
+        };
+        let dir = db.get_session(&sid).ok().and_then(|r| r.work_dir);
+        if let Some(d) = dir.as_deref().and_then(|d| ok(std::path::Path::new(d))) {
+            let l = label(&d);
+            push(&mut out, d, l, "recent");
+        }
+    }
+    if !p.repos.is_empty() {
+        for r in &canon_roots {
+            for co in checkouts_under(r) {
+                if let Some(slug) = origin_slug(&co).filter(|s| repo_match(&p.repos, s))
+                    && let Some(d) = ok(&co)
+                {
+                    push(&mut out, d, slug, "repo");
+                }
+            }
+        }
+    }
+    for r in &canon_roots {
+        let l = home
+            .as_deref()
+            .and_then(|h| r.strip_prefix(h).ok())
+            .map(|rel| {
+                format!("~/{}", rel.display())
+                    .trim_end_matches('/')
+                    .to_string()
+            })
+            .unwrap_or_else(|| r.display().to_string());
+        push(&mut out, r.clone(), l, "work_dir");
+    }
+    Ok(out)
+}
+
+pub fn run_project(w: &Wire, c: ProjectCmd, profile: Option<&str>) -> Result<ExitCode> {
     let mut out = std::io::stdout().lock();
     match c {
         ProjectCmd::List { json } => {
-            let ps = w.db.projects_all()?;
+            let items = tree(w.db.projects_all()?);
             if json {
-                let v: Vec<_> = ps
-                    .iter()
-                    .map(|p| {
-                        serde_json::json!({"id": p.id, "name": p.name, "note": p.note,
-                        "account": p.account, "repos": p.repos, "archived": p.archived_at.is_some()})
-                    })
-                    .collect();
+                let v = list_json(&w.db)?;
                 writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
             } else {
-                for p in ps {
+                for t in items {
+                    let p = t.row;
                     let n = w.db.activities(ActivityScope::Project(p.id))?.len();
                     writeln!(
                         out,
-                        "{:>4}  {}{}  ({n} activities){}",
+                        "{:>4}  {}{}{}  ({n} activities){}",
                         p.id,
+                        "  ".repeat(t.depth),
                         p.name,
                         if p.archived_at.is_some() {
                             " (archived)"
@@ -105,21 +400,39 @@ pub fn run_project(w: &Wire, c: ProjectCmd) -> Result<ExitCode> {
         }
         ProjectCmd::New {
             name,
+            parent,
             repo,
             account,
             note,
         } => {
-            if let Some(a) = &account {
-                account_ok(w, a)?;
-            }
-            let id = w.db.project_create(
+            let id = create_project(
+                &w.db,
+                &w.cfg,
                 &name,
-                &note.unwrap_or_default(),
-                account.as_deref(),
+                parent,
                 &repo,
-                now(),
+                account.as_deref(),
+                note,
             )?;
             writeln!(out, "{id}")?;
+        }
+        ProjectCmd::Move { id, parent_id } => {
+            if !w.db.project_set_parent(id, parent_id)? {
+                eprintln!("error: no project {id} (see `neil project list`)");
+                return Ok(ExitCode::from(3));
+            }
+        }
+        ProjectCmd::Dirs { id, json } => {
+            let p = project_by_id(w, id)?;
+            let prof = session_profile(w, profile, &p);
+            let hits = project_dirs(&w.db, &p, &profile_roots(&w.cfg, &prof))?;
+            if json {
+                writeln!(out, "{}", serde_json::to_string_pretty(&hits)?)?;
+            } else {
+                for h in hits {
+                    writeln!(out, "{:<9} {}  {}", h.source, h.path.display(), h.label)?;
+                }
+            }
         }
         ProjectCmd::Show { project: p, json } => {
             let p = project(w, &p)?;

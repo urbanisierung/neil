@@ -1,8 +1,9 @@
 //! Board build (grouping, trees, sorting, needs-me queue) at fleet sizes.
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use neil_board::{BoardFilter, BoardInput, Overlay, SessionView, build};
 use neil_core::{Light, LightRank, config::load_str};
 use neil_rules::{AttentionHit, SessionFacts};
+use std::hint::black_box;
 
 pub fn fleet(n: usize) -> Vec<SessionView> {
     let lights = [

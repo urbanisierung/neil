@@ -1,0 +1,9 @@
+> {"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":["clipboard"]}
+> {"type":"action","id":1,"action":"session-go","item":"p:2","inputs":{"dir":"/src/acme/api","task":"fix"}}
+> {"type":"hello","v":1,"host":"magic-palette/0.1","locale":"en","dirs":{"config":"","data":"","state":"","cache":""},"caps":[]}
+> {"type":"action","id":2,"action":"session-go","item":"p:2","inputs":{"dir":"/src/acme/api","task":"fix"}}
+< {"type":"ready","v":1}
+< {"do":"copy","text":"neil","type":"effect"}
+< {"id":1,"toast":"queued; run neil within 5 min","type":"done"}
+< {"type":"ready","v":1}
+< {"id":2,"toast":"queued; run neil within 5 min","type":"done"}

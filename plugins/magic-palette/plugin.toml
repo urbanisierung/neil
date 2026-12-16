@@ -1,0 +1,43 @@
+schema = 1
+protocol = 1
+name = "neil"
+version = "0.2.0"
+summary = "Neil: new local session in a project, manage projects, open Neil"
+runtime = "exec"
+exec = ["sh", "./neil-palette.sh"]
+idle_secs = 300
+
+[permissions]
+run = ["neil"]
+fs = ["$HOME/.local/share/neil"]
+
+[[mode]]
+id = "projects"
+prefix = "np"
+title = "Neil projects"
+placeholder = "Search Neil projects"
+main = true
+history = true
+preview = true
+
+[[mode]]
+id = "new"
+prefix = "nn"
+title = "Neil: new local session in…"
+placeholder = "Pick a project"
+history = true
+
+[[action]]
+id = "new-session"
+title = "Neil: new local session"
+mode = "new"
+
+[[action]]
+id = "new-project"
+title = "Neil: new project"
+mode = "projects"
+
+[[action]]
+id = "open"
+title = "Neil: open"
+mode = "projects"

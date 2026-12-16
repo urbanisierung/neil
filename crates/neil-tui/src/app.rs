@@ -442,6 +442,18 @@ impl App {
                         self.host.st.toast = Some(t);
                     }
                 }
+            } else if let neil_core::deeplink::Target::Project(id) = link.target {
+                match neil_ui::open_link::own_instance(&link, own) {
+                    Ok(()) => views::home::update(
+                        self,
+                        views::home::Msg::Open(views::home::Page::Project(id)),
+                        fx,
+                    ),
+                    Err(m) => {
+                        let t = neil_ui::Toast::warn(format!("Link not opened — {m}"));
+                        self.host.st.toast = Some(t);
+                    }
+                }
             } else {
                 self.host.open_nav_link(&link, own);
             }

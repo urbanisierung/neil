@@ -1,6 +1,7 @@
 //! Chart prepare + layout (renderer-free) at 10k points.
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 use neil_ui::chart::{Axis, Chart, Kind, Theme, layout, prepare};
+use std::hint::black_box;
 
 fn pts(n: usize, k: usize) -> Vec<(f64, f64)> {
     (0..n)

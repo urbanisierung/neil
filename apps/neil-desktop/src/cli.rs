@@ -65,6 +65,16 @@ pub enum Cmd {
         /// Send a `needs_secrets` repository to the cloud anyway (asks to confirm)
         #[arg(long)]
         allow_secrets_cloud: bool,
+        /// File the new session into this project (id)
+        #[arg(long, value_name = "ID")]
+        project: Option<i64>,
+        /// Leave the request for the running Neil (it starts the session) and return at once;
+        /// with --local, --project and --dir (docs/LOCAL.md)
+        #[arg(long, requires_all = ["local", "project", "dir"])]
+        detach: bool,
+        /// With --detach: print the result as JSON
+        #[arg(long, requires = "detach")]
+        json: bool,
     },
     /// Show why a session is in its current state
     Explain {
@@ -84,6 +94,9 @@ pub enum Cmd {
         /// Never start Neil: leave the link for a running one (exit 1 when none is)
         #[arg(long)]
         no_start: bool,
+        /// Print the result as JSON (`{"delivered":…,"running":…}`)
+        #[arg(long)]
+        json: bool,
     },
     /// Write a consistent snapshot of the database (safe while Neil runs)
     Backup {
@@ -234,6 +247,12 @@ pub enum Cmd {
         #[arg(long)]
         check: bool,
     },
+    /// The magic command palette plugin (see docs/MAGIC.md)
+    #[command(hide = true)]
+    Palette {
+        #[command(subcommand)]
+        cmd: crate::palette::PaletteCmd,
+    },
 }
 
 /// `neil doctor <what>`.
@@ -287,7 +306,7 @@ pub struct ConnectArgs {
 
 #[derive(Subcommand)]
 pub enum ProjectCmd {
-    /// Every project
+    /// Every project, in tree order (parents before their sub-projects)
     List {
         #[arg(long)]
         json: bool,
@@ -295,6 +314,9 @@ pub enum ProjectCmd {
     /// A new project; prints its id
     New {
         name: String,
+        /// Create it as a sub-project of this project (id)
+        #[arg(long, value_name = "ID")]
+        parent: Option<i64>,
         /// Repository it covers (`owner/name` or `owner/*`); repeatable
         #[arg(long)]
         repo: Vec<String>,
@@ -333,6 +355,17 @@ pub enum ProjectCmd {
     /// Delete a project; its activities go back to Unsorted
     Rm {
         project: String,
+    },
+    /// Move a project (with its sub-projects) under PARENT_ID, or to the top level
+    Move {
+        id: i64,
+        parent_id: Option<i64>,
+    },
+    /// Folders a local session of a project may start in, best first
+    Dirs {
+        id: i64,
+        #[arg(long)]
+        json: bool,
     },
     /// Activities in no project yet, each with a suggested project
     Unsorted {

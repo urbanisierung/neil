@@ -47,6 +47,7 @@ pub mod scope_filter;
 pub mod session_profile;
 pub mod snippets;
 pub mod sort;
+pub mod spawn_inbox;
 pub mod sync_status;
 pub mod task;
 pub mod text;
