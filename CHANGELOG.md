@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+### Features
+
+- Magic palette plugin; fix release flow; bump deps ([#17](https://github.com/urbanisierung/neil/pull/17))
+
+
+
 - Terminal UI: copy in terminal panes (lane tui21-copy; docs/design/tui/21-copy-handoff.md). The end of a drag, double or triple click copies the selection (OSC 52, plus wl-copy/xclip/pbcopy off the loop on a local session) and shows a `Copied N chars` toast. Right click on a pane opens a menu (Copy, Paste, Select all, Clear selection; arrows, Enter, Esc). The strip names `Ctrl+Shift+C` / `Ctrl+g c` while a selection is up. In apps that use the mouse, `Shift`+right click opens the menu and `Shift`+drag selects. `Ctrl+Shift+V` pastes the system clipboard.
 - Terminal UI (lane tui21-icons; docs/design/tui/21-icons-handoff.md): every activity kind has an emoji icon in the lanes (✳ Claude session, 🌐 cloud, 💻 terminal, 🔀 PR, 👀 watched PR, 🔁 command watcher, 📝 note, 📌 issue, 🚦 CI run, 💬 Slack, 🧩 plugin item, 🔧 service), from one table (`KindSpec::icon`). Leads are padded to two cells so labels stay aligned (group-title `!`/`≡` leads are not). `NO_COLOR`, `TERM=linux|dumb` or `NEIL_ICONS=plain` keep the old one-cell marks; `NEIL_ICONS=emoji` forces icons.
 - Terminal UI: cascivo-tui 0.7.0, event loop. Click counting uses the kit's `ClickCounter::count_at` (Neil's own clock origin is gone); the obsolete `Ctrl+C` tripwire test is removed (the kit now lets an app take `Ctrl+C`). Neil keeps its own event loop and wake channel: the kit's input thread wakes 20 times a second while idle, over Neil's idle budget. No visible change. Details: docs/design/tui/20-loop-handoff.md.
