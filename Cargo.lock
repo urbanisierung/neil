@@ -2242,7 +2242,7 @@ dependencies = [
 
 [[package]]
 name = "neil-anu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "hex",
@@ -2262,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "neil-backend"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2281,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "neil-board"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "neil-core",
@@ -2292,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "neil-bridge"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "neil-core",
@@ -2306,7 +2306,7 @@ dependencies = [
 
 [[package]]
 name = "neil-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hex",
  "regex",
@@ -2325,7 +2325,7 @@ dependencies = [
 
 [[package]]
 name = "neil-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2373,7 +2373,7 @@ dependencies = [
 
 [[package]]
 name = "neil-github"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "neil-core",
  "neil-runner",
@@ -2387,7 +2387,7 @@ dependencies = [
 
 [[package]]
 name = "neil-narro"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "proptest",
@@ -2400,7 +2400,7 @@ dependencies = [
 
 [[package]]
 name = "neil-orchestrator"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2429,7 +2429,7 @@ dependencies = [
 
 [[package]]
 name = "neil-plugin"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "hex",
@@ -2450,7 +2450,7 @@ dependencies = [
 
 [[package]]
 name = "neil-rules"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cel-interpreter",
  "criterion",
@@ -2464,7 +2464,7 @@ dependencies = [
 
 [[package]]
 name = "neil-runner"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "hex",
@@ -2484,7 +2484,7 @@ dependencies = [
 
 [[package]]
 name = "neil-schema"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "boon",
  "neil-core",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "neil-storage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "neil-core",
@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "neil-subscribe"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "neil-core",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "neil-tls"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rustls",
  "webpki-roots",
@@ -2529,7 +2529,7 @@ dependencies = [
 
 [[package]]
 name = "neil-tools"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2542,7 +2542,7 @@ dependencies = [
 
 [[package]]
 name = "neil-tui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cascivo-tui",
  "criterion",
@@ -2567,7 +2567,7 @@ dependencies = [
 
 [[package]]
 name = "neil-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "neil-board",
@@ -2587,7 +2587,7 @@ dependencies = [
 
 [[package]]
 name = "neil-update"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "hex",
@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "neil-vt"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "libghostty-vt",
@@ -2620,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "neil-workflow"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "hex",
