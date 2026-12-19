@@ -246,7 +246,7 @@ jobs:
           path: dist
           pattern: neil-*
           merge-multiple: true
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with: { tool: git-cliff@2.14.2 }
       - name: Install minisign 0.12 (pinned, checksum verified)
         env:
