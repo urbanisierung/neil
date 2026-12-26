@@ -16,7 +16,7 @@ sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tokio = { workspace = true, features = ["sync", "rt"] }
-wasmtime = { version = "51", default-features = false, features = ["component-model", "runtime", "std"], optional = true }
+wasmtime = { version = "52", default-features = false, features = ["component-model", "runtime", "std"], optional = true }
 url = "2"
 reqwest = { workspace = true, features = ["blocking"], optional = true }
 neil-tls = { workspace = true, optional = true }
